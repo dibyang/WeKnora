@@ -2,10 +2,10 @@
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
-            <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="">
+            <a class="logo_box" href="https://www.loongstore.com.cn/" target="_blank" rel="noopener noreferrer">
+                <LongcunBrand class="sidebar-brand" on-dark-background />
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
-            </div>
+            </a>
             <div class="logo_actions">
                 <t-tooltip v-if="assistantStore.entry === 'sidebar'" :content="assistantName" placement="bottom">
                     <AssistantButton data-guide="assistant-entry" icon-only :icon-size="18" :label="assistantName"
@@ -288,6 +288,7 @@ import AssistantButton from '@/components/assistant/AssistantButton.vue';
 import { MessagePlugin, DialogPlugin, Icon as TIcon } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';
 import TenantSelector from '@/components/TenantSelector.vue';
+import LongcunBrand from '@/components/LongcunBrand.vue';
 import { useI18n } from 'vue-i18n';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 
@@ -1401,10 +1402,19 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         flex: 1;
         min-width: 0;
         overflow: hidden;
+        text-decoration: none;
 
-        .logo {
-            width: 108px;
-            height: auto;
+        .sidebar-brand {
+            --brand-icon-size: 26px;
+            --brand-text-size: 13px;
+            box-sizing: border-box;
+            width: 129px;
+            max-width: 100%;
+            height: 36px;
+            padding: 0 10px;
+            gap: 5px;
+            border-radius: 6px;
+            background: linear-gradient(108deg, #0caf67, #0a9462);
         }
 
         .lite-badge {
@@ -2019,11 +2029,6 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Dark mode: invert dark logo to light
-html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: invert(1) hue-rotate(180deg);
-}
-
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
 html[theme-mode="dark"] .aside_box .menu_top:hover {
     scrollbar-color: rgba(255, 255, 255, 0.22) transparent;

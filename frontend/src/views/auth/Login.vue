@@ -96,8 +96,8 @@
     </div>
 
     <!-- Logo - Top Left -->
-    <a href="https://github.com/Tencent/WeKnora" target="_blank" class="header-logo" :title="$t('common.github')">
-      <img src="@/assets/img/weknora.png" alt="WeKnora" class="logo-image" />
+    <a href="https://www.loongstore.com.cn/" target="_blank" rel="noopener noreferrer" class="header-logo">
+      <LongcunBrand on-dark-background />
     </a>
 
     <!-- Header Links - Top Right -->
@@ -341,6 +341,7 @@ import { ref, reactive, nextTick, onMounted, onBeforeUnmount, computed } from 'v
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useRoleLabel } from '@/composables/useRoleLabel'
+import LongcunBrand from '@/components/LongcunBrand.vue'
 import { notifyLoginSuccess } from '@/utils/loginNotify'
 import { canRegister } from './registrationPolicy'
 import { newPasswordRules } from '@/utils/passwordPolicy'
@@ -1197,16 +1198,14 @@ onMounted(async () => {
 }
 
 .header-logo {
+  --brand-icon-size: 34px;
+  --brand-text-size: 19px;
   position: fixed;
   top: 32px;
   left: 50px;
   z-index: 100;
   cursor: pointer;
-
-  .logo-image {
-    width: 120px;
-    height: auto;
-  }
+  text-decoration: none;
 }
 
 .header-links {
@@ -1655,9 +1654,8 @@ onMounted(async () => {
     top: 26px;
     left: 40px;
 
-    .logo-image {
-      width: 100px;
-    }
+    --brand-icon-size: 30px;
+    --brand-text-size: 17px;
   }
 
   .header-links {
@@ -1705,9 +1703,8 @@ onMounted(async () => {
     top: 22px;
     left: 30px;
 
-    .logo-image {
-      width: 80px;
-    }
+    --brand-icon-size: 28px;
+    --brand-text-size: 16px;
   }
 
   .showcase-subtitle {
@@ -1766,9 +1763,8 @@ onMounted(async () => {
     top: 18px;
     left: 20px;
 
-    .logo-image {
-      width: 70px;
-    }
+    --brand-icon-size: 24px;
+    --brand-text-size: 14px;
   }
 
   .showcase-subtitle {
@@ -1837,10 +1833,6 @@ html[theme-mode="dark"] {
 
   .connection-line {
     stroke: rgba(255, 255, 255, 0.25);
-  }
-
-  .header-logo .logo-image {
-    filter: invert(1) hue-rotate(180deg) brightness(1.1);
   }
 
   .header-link {
