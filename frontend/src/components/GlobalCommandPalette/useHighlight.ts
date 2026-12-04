@@ -1,3 +1,5 @@
+import { markdownPreviewText } from '../../utils/notificationPreview'
+
 /**
  * Safely highlight query keywords inside a plain-text string by wrapping
  * matches in <mark> tags. Matched and unmatched slices of the input are
@@ -37,13 +39,25 @@ export function highlightRegex(text: string, pattern: string): string {
   }
 }
 
-export function highlightText(text: string, query: string): string {
+function keywordPattern(query: string): string {
   const q = (query || '').trim()
-  if (!q) return escapeHtml(text)
+  if (!q) return ''
   // Prefer the longer keyword when several alternatives start at the same index.
-  const pattern = q.split(/\s+/)
+  return q.split(/\s+/)
     .sort((a, b) => b.length - a.length)
     .map(keyword => keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('|')
-  return highlightRegex(text, pattern)
+}
+
+export function highlightText(text: string, query: string): string {
+  return highlightRegex(text, keywordPattern(query))
+}
+
+export function highlightExcerpt(text: string, query: string): string {
+  const plain = markdownPreviewText(text)
+  const pattern = keywordPattern(query)
+  const match = pattern ? new RegExp(pattern, 'i').exec(plain) : null
+  const start = Math.max(0, (match?.index ?? 0) - 28)
+  const end = start + Math.max(140, 28 + (match?.[0].length ?? 0))
+  return (start > 0 ? '…' : '') + highlightRegex(plain.slice(start, end), pattern) + (end < plain.length ? '…' : '')
 }

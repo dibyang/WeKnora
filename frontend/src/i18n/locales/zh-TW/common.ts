@@ -71,6 +71,10 @@ export default {
     askUser: '向使用者提問'
   },
   commandPalette: {
+    searchMode: '檢索方式',
+    mixedSearch: '混合檢索',
+    keywordOnly: '僅關鍵字',
+    keywordPlaceholder: '輸入關鍵字搜尋文件內文…',
     placeholder: '搜尋知識庫、檔案、對話…',
     clearRecent: '清除',
     retrieval: '檢索參數',
@@ -105,6 +109,7 @@ export default {
       keyword: '關鍵字'
     },
     group: {
+      passages: '內文片段',
       chunks: '知識庫檔案',
       messages: '對話訊息',
       kbs: '知識庫',

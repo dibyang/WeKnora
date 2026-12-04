@@ -1,7 +1,7 @@
 <template>
   <t-dialog v-model:visible="dialogVisible" :footer="false" :header="false" :close-btn="false" width="640px" top="10vh"
     :close-on-esc="!settingsVisible" destroy-on-close class="cmdk-dialog" @close="handleClose" @opened="onDialogOpened">
-    <div class="cmdk" @keydown="onKeyDown">
+    <div class="cmdk" :class="{ 'cmdk--compact': emptyKeywordPanel }" @keydown="onKeyDown">
       <!-- Input row -->
       <div class="cmdk__input-row">
         <t-icon name="search" class="cmdk__input-icon" />
@@ -14,12 +14,12 @@
           </button>
         </span>
         <input ref="inputRef" v-model="query" type="text" class="cmdk__input"
-          :placeholder="activeKbScope ? t('commandPalette.scope.placeholder') : t('commandPalette.placeholder')"
+          :placeholder="searchPlaceholder"
           autofocus spellcheck="false" @keydown="onInputKeyDown" />
         <span v-if="loading" class="cmdk__input-spinner">
           <t-loading size="small" />
         </span>
-        <t-popup v-model:visible="settingsVisible" trigger="click" placement="bottom-right"
+        <t-popup v-if="!keywordOnly" v-model:visible="settingsVisible" trigger="click" placement="bottom-right"
           overlay-class-name="cmdk-settings-popup" :overlay-inner-style="{ padding: '0' }" :z-index="3100">
           <button type="button" class="cmdk__icon-btn" :class="{ active: settingsVisible }"
             :title="t('commandPalette.retrieval')" :aria-label="t('retrievalSettings.title')"
@@ -42,8 +42,19 @@
         </button>
       </div>
 
+      <div class="cmdk__search-mode">
+        <div class="cmdk__mode-options" role="group" :aria-label="t('commandPalette.searchMode')">
+          <button type="button" :aria-pressed="keywordOnly" @click="setKeywordOnly(true)">
+            {{ t('commandPalette.keywordOnly') }}
+          </button>
+          <button type="button" :aria-pressed="!keywordOnly" @click="setKeywordOnly(false)">
+            {{ t('commandPalette.mixedSearch') }}
+          </button>
+        </div>
+      </div>
+
       <!-- Results -->
-      <div ref="scrollRef" class="cmdk__results">
+      <div v-show="!emptyKeywordPanel" ref="scrollRef" class="cmdk__results">
         <!-- Empty idle state: recent + quick actions -->
         <template v-if="!query.trim()">
           <ResultGroup v-if="recentQueries.length" :label="t('commandPalette.group.recent')"
@@ -54,7 +65,7 @@
               @hover="selectItemAt($event)" />
           </ResultGroup>
 
-          <ResultGroup :label="t('commandPalette.group.quickActions')">
+          <ResultGroup v-if="!keywordOnly" :label="t('commandPalette.group.quickActions')">
             <ResultItem v-for="(c, i) in allCommands" :key="'cmd-' + c.id" :index="flatIndexFor('commands', i)"
               :selected="selectedIndex === flatIndexFor('commands', i)"
               :shortcut="shortcutFor(flatIndexFor('commands', i))" :icon-name="c.icon" :title="c.label" @primary="c.run"
@@ -65,20 +76,21 @@
         <!-- Active search results -->
         <template v-else>
           <!-- Chunks (per file) -->
-          <ResultGroup v-if="isGroupVisible('chunks') && fileGroups.length" :label="t('commandPalette.group.chunks')"
-            :count="totalChunks">
+          <ResultGroup v-if="isGroupVisible('chunks') && fileGroups.length"
+            :label="t(keywordOnly ? 'commandPalette.group.passages' : 'commandPalette.group.chunks')"
+            :count="keywordOnly ? flatChunkItems.length : totalChunks">
             <template v-for="(item, i) in flatChunkItems" :key="'c-' + item.file.knowledgeId + '-' + item.chunk.id">
               <ResultItem :index="flatIndexFor('chunks', i)" :selected="selectedIndex === flatIndexFor('chunks', i)"
                 :shortcut="shortcutFor(flatIndexFor('chunks', i))" icon-name="file"
-                :badge="item.chunk.match_type === 'vector' ? t('commandPalette.match.vector') : t('commandPalette.match.keyword')"
-                :badge-variant="item.chunk.match_type === 'vector' ? 'vector' : 'keyword'" :score="item.chunk.score"
+                :badge="keywordOnly ? undefined : t(item.chunk.match_type === 'vector' ? 'commandPalette.match.vector' : 'commandPalette.match.keyword')"
+                :badge-variant="item.chunk.match_type === 'vector' ? 'vector' : 'keyword'" :score="keywordOnly ? undefined : item.chunk.score"
                 @primary="openChunk(item)" @hover="selectItemAt($event)">
                 <template #title>
                   <span class="cmdk-chunk-title">{{ item.file.title }}</span>
                   <span v-if="item.file.kbName" class="cmdk-chunk-kb">{{ item.file.kbName }}</span>
                 </template>
                 <template #subtitle>
-                  <span v-html="highlight(item.chunk.matched_content || item.chunk.content)" />
+                  <span v-html="highlightChunk(item.chunk)" />
                 </template>
               </ResultItem>
             </template>
@@ -146,7 +158,7 @@
           <!-- No results -->
           <div v-if="!loading && !searchFailures.length && !hasAnyResults && hasSearched" class="cmdk__empty">
             <p>{{ t('commandPalette.empty.noResults') }}</p>
-            <div class="cmdk__empty-actions">
+            <div v-if="!keywordOnly" class="cmdk__empty-actions">
               <t-button theme="primary" variant="outline" size="small" @click="askAi">
                 <template #icon><t-icon name="chat" size="14px" /></template>
                 {{ t('commandPalette.empty.askAi') }}
@@ -161,12 +173,12 @@
       </div>
 
       <!-- Hotkey footer -->
-      <div class="cmdk__footer">
+      <div v-if="!emptyKeywordPanel" class="cmdk__footer">
         <span class="cmdk__hotkey"><kbd>↑</kbd><kbd>↓</kbd> {{ t('commandPalette.hotkey.select') }}</span>
         <span class="cmdk__hotkey"><kbd>↵</kbd> {{ t('commandPalette.hotkey.enter') }}</span>
         <span class="cmdk__hotkey"><kbd>⌘</kbd><kbd>1</kbd>-<kbd>9</kbd> {{ t('commandPalette.hotkey.cmdNumber')
           }}</span>
-        <span class="cmdk__hotkey"><kbd>⌘</kbd><kbd>↵</kbd> {{ t('commandPalette.hotkey.cmdEnter') }}</span>
+        <span v-if="!keywordOnly" class="cmdk__hotkey"><kbd>⌘</kbd><kbd>↵</kbd> {{ t('commandPalette.hotkey.cmdEnter') }}</span>
         <span class="cmdk__hotkey"><kbd>Esc</kbd> {{ t('commandPalette.hotkey.esc') }}</span>
       </div>
     </div>
@@ -187,7 +199,7 @@ import { useCommandPaletteStore } from '@/stores/commandPalette'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { useCmdkSearch, type CmdkFileGroup, type CmdkChunk, type CmdkMsgGroup } from './GlobalCommandPalette/useSearch'
-import { highlightText } from './GlobalCommandPalette/useHighlight'
+import { highlightExcerpt, highlightText } from './GlobalCommandPalette/useHighlight'
 import { useStartChat } from './GlobalCommandPalette/useStartChat'
 import { buildCommands, filterCommands } from './GlobalCommandPalette/commands'
 import ResultGroup from './GlobalCommandPalette/ResultGroup.vue'
@@ -216,6 +228,11 @@ const MSG_LIMIT = 4
 // searching within that KB. The user can remove the chip to expand scope.
 const activeKbScope = ref<{ id: string; name: string } | null>(null)
 const scopeDismissed = ref(false) // user clicked ✕, remember for this session
+const keywordOnly = ref(true)
+const searchPlaceholder = computed(() => {
+  if (keywordOnly.value) return t('commandPalette.keywordPlaceholder')
+  return t(activeKbScope.value ? 'commandPalette.scope.placeholder' : 'commandPalette.placeholder')
+})
 
 const {
   query, loading, hasSearched, searchFailures, retrySearch,
@@ -226,12 +243,21 @@ const {
   clearResults,
 } = useCmdkSearch({
   lockedKbIds: () => (activeKbScope.value ? [activeKbScope.value.id] : []),
+  keywordOnly: () => keywordOnly.value,
   agentsEnabled: () => deploymentCapabilities.isSupported('agents'),
 })
 
 const settingsVisible = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 const scrollRef = ref<HTMLElement | null>(null)
+
+const emptyKeywordPanel = computed(() => keywordOnly.value && !query.value.trim() && recentQueries.value.length === 0)
+
+const setKeywordOnly = (enabled: boolean) => {
+  keywordOnly.value = enabled
+  settingsVisible.value = false
+  inputRef.value?.focus()
+}
 
 // Selection is identity-based (by item key) rather than positional, so
 // results arriving asynchronously (e.g. slow KB search) can't silently
@@ -257,7 +283,7 @@ const flatChunkItems = computed<FlatChunkItem[]>(() => {
   for (const f of fileGroups.value) {
     for (const c of f.chunks) {
       out.push({ kind: 'chunk', file: f, chunk: c })
-      if (out.length >= CHUNK_LIMIT) return out
+      if (!keywordOnly.value && out.length >= CHUNK_LIMIT) return out
     }
   }
   return out
@@ -303,9 +329,9 @@ const filteredCommands = computed(() => filterCommands(allCommands.value, query.
 const groupOrder = computed<readonly string[]>(() => {
   if (!query.value.trim()) {
     // Empty state: recents + full command list.
-    return ['recent', 'commands'] as const
+    return keywordOnly.value ? ['recent'] : ['recent', 'commands']
   }
-  if (activeKbScope.value) {
+  if (activeKbScope.value || keywordOnly.value) {
     // Scoped to one KB: only chunks make sense (messages disabled in useSearch).
     return ['chunks'] as const
   }
@@ -363,7 +389,7 @@ const flatItems = computed<FlatItem[]>(() => {
         out.push({
           key: `chunk:${item.chunk.id}`,
           group: g,
-          run: (ev) => (ev?.cmd ? cmdEnterChunk(item) : openChunk(item)),
+          run: (ev) => (ev?.cmd && !keywordOnly.value ? cmdEnterChunk(item) : openChunk(item)),
         })
       })
     } else if (g === 'messages') {
@@ -502,6 +528,10 @@ const askAi = () => {
 
 const highlight = (text: string) => highlightText(text, query.value)
 
+const highlightChunk = (chunk: CmdkChunk) => keywordOnly.value
+  ? highlightExcerpt(chunk.content || chunk.matched_content || '', query.value)
+  : highlight(chunk.matched_content || chunk.content)
+
 // ─── Keyboard navigation ───
 
 const scrollSelectedIntoView = () => {
@@ -628,6 +658,7 @@ watch(() => route.fullPath, () => { sourceTarget.value = null })
 watch(open, (val) => {
   if (val) {
     sourceTarget.value = null
+    keywordOnly.value = true
     query.value = initialQuery.value || ''
     selectedKey.value = null
     // Infer KB scope from current route. Reset scopeDismissed on each open so
@@ -710,12 +741,60 @@ onUnmounted(() => {
   max-height: 60vh;
 }
 
+.cmdk--compact {
+  min-height: 0;
+
+  .cmdk__search-mode {
+    border-bottom: none;
+  }
+}
+
 .cmdk__input-row {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 12px 14px;
+}
+
+.cmdk__search-mode {
+  display: flex;
+  padding: 0 14px 10px;
   border-bottom: 1px solid var(--td-component-stroke);
+}
+
+.cmdk__mode-options {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+
+  button {
+    padding: 4px 10px;
+    border: none;
+    border-radius: var(--app-radius-sm);
+    background: transparent;
+    color: var(--td-text-color-secondary);
+    font: inherit;
+    font-size: var(--app-text-sm);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--td-text-color-primary);
+    }
+
+    &[aria-pressed='true'] {
+      background: var(--td-brand-color-light);
+      color: var(--td-brand-color-active);
+      font-weight: 600;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--td-brand-color);
+      outline-offset: -2px;
+    }
+  }
 }
 
 .cmdk__input-icon {

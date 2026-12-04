@@ -591,6 +591,10 @@ export default {
     videoNotSupported: 'お使いのブラウザは動画再生に対応していません'
   },
   commandPalette: {
+    searchMode: '検索方法',
+    mixedSearch: 'ハイブリッド検索',
+    keywordOnly: 'キーワードのみ',
+    keywordPlaceholder: 'キーワードで文書の本文を検索…',
     placeholder: 'ナレッジベース、ファイル、会話を検索…',
     clearRecent: 'クリア',
     retrieval: '検索設定',
@@ -604,6 +608,7 @@ export default {
       remove: '範囲を解除（Backspace）'
     },
     group: {
+      passages: '本文の抜粋',
       chunks: 'ファイル',
       messages: 'メッセージ',
       kbs: 'ナレッジベース',

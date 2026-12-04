@@ -920,6 +920,8 @@ export function knowledgeSemanticSearch(data: {
   query: string;
   knowledge_base_ids?: string[];
   knowledge_ids?: string[];
+  disable_vector_match?: boolean;
+  rerank?: { enabled: boolean };
 }) {
   return post('/api/v1/knowledge-search', data);
 }

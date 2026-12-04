@@ -23,11 +23,13 @@ function plainText(tokens: Token[]): string {
   }).join('')
 }
 
-/** Notification excerpts are plain text, including when the saved Markdown is truncated. */
-export function notificationPreview(source: string): string {
+/** Converts Markdown excerpts, including truncated Markdown, to plain text. */
+export function markdownPreviewText(source: string): string {
   return plainText(marked.lexer(source))
     .replace(/(^|\s)(\*\*|__|~~)(?=\S)/g, '$1')
     .replace(/(\*\*|__|~~)(?=\s|$)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+export { markdownPreviewText as notificationPreview }

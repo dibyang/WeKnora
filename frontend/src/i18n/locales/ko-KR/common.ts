@@ -71,6 +71,10 @@ export default {
     askUser: '사용자에게 질문'
   },
   commandPalette: {
+    searchMode: '검색 방식',
+    mixedSearch: '혼합 검색',
+    keywordOnly: '키워드만',
+    keywordPlaceholder: '키워드로 문서 본문 검색…',
     placeholder: '지식베이스, 파일, 대화 검색…',
     clearRecent: '지우기',
     retrieval: '검색 설정',
@@ -105,6 +109,7 @@ export default {
       keyword: '키워드'
     },
     group: {
+      passages: '본문 발췌',
       chunks: '지식베이스 파일',
       messages: '대화 메시지',
       kbs: '지식베이스',

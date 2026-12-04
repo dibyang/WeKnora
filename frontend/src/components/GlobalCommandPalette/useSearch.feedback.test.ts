@@ -22,13 +22,20 @@ async function setup(t: TestContext, options: { noKbs?: boolean; discoveryFails?
   const scope = vue.ref(options.scoped ?? [])
   let discoveryFails = options.discoveryFails ?? false
   let discoveries = 0
-  const knowledge: Array<ReturnType<typeof deferred<Reply>> & { query: string }> = []
+  type SearchParams = {
+    query: string
+    knowledge_base_ids: string[]
+    disable_vector_match?: boolean
+    rerank?: { enabled: boolean }
+  }
+  const knowledge: Array<ReturnType<typeof deferred<Reply>> & SearchParams> = []
   const messages: Array<ReturnType<typeof deferred<Reply>> & { query: string }> = []
+  const keywordOnly = vue.ref(false)
   t.mock.method(console, 'error', () => {})
   const mod = f.evaluate(source, {
     vue,
-    '@/api/knowledge-base': { knowledgeSemanticSearch(params: { query: string }) {
-      const request = { ...deferred<Reply>(), query: params.query }
+    '@/api/knowledge-base': { knowledgeSemanticSearch(params: SearchParams) {
+      const request = { ...deferred<Reply>(), ...params }
       knowledge.push(request)
       return request.promise
     } },
@@ -44,7 +51,11 @@ async function setup(t: TestContext, options: { noKbs?: boolean; discoveryFails?
     '@/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [], sharedAgents: [] }) },
     '@/stores/menu': { useMenuStore: () => ({ menuArr: [] }) },
   })
-  const mounted = f.mount({ setup: () => mod.useCmdkSearch({ agentsEnabled: () => false, lockedKbIds: () => scope.value }) })
+  const mounted = f.mount({ setup: () => mod.useCmdkSearch({
+    agentsEnabled: () => false,
+    lockedKbIds: () => scope.value,
+    keywordOnly: () => keywordOnly.value,
+  }) })
   await flush()
   const start = async (query = 'question') => {
     mounted.vm.query = query
@@ -53,7 +64,7 @@ async function setup(t: TestContext, options: { noKbs?: boolean; discoveryFails?
     await flush()
   }
   const failures = () => Array.from(mounted.vm.searchFailures ?? [])
-  return { ...mounted, scope, knowledge, messages, start, failures,
+  return { ...mounted, scope, knowledge, messages, keywordOnly, start, failures,
     discoveries: () => discoveries,
     setDiscoveryFailure: (value: boolean) => { discoveryFails = value },
   }
@@ -178,6 +189,32 @@ test('scoped searches do not attempt message search or depend on KB discovery', 
   await flush()
   assert.equal(scoped.messages.length, 0)
   assert.deepEqual(scoped.failures(), ['knowledge'])
+})
+
+test('keyword mode skips embeddings, reranking and message search even when a mixed search is pending', async t => {
+  const f = await setup(t)
+  await f.start()
+  assert.equal(f.knowledge[0].disable_vector_match, undefined)
+  assert.equal(f.messages.length, 1)
+
+  f.keywordOnly.value = true
+  await f.start()
+  const request = f.knowledge[1]
+  assert.equal(request.query, 'question')
+  assert.deepEqual(Array.from(request.knowledge_base_ids), ['kb'])
+  assert.equal(request.disable_vector_match, true)
+  assert.equal(request.rerank?.enabled, false)
+  assert.equal(f.messages.length, 1)
+  request.resolve(knowledgeHit)
+  await flush()
+  assert.equal(f.vm.fileGroups[0].chunks[0].match_type, 'keyword')
+  assert.equal(f.vm.fileGroups[0].chunks[0].content, 'Passage')
+
+  f.knowledge[0].resolve(emptyKnowledge)
+  f.messages[0].resolve(messageHit)
+  await flush()
+  assert.equal(f.vm.fileGroups.length, 1)
+  assert.equal(f.vm.messageGroups.length, 0)
 })
 
 test('retry preserves query and scope and ignores duplicate clicks while a retry is pending', async t => {

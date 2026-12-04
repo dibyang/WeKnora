@@ -70,6 +70,8 @@ export interface CmdkMsgGroup {
 export function useCmdkSearch(options: {
   /** When set, scopes knowledge search to these KBs. Re-evaluated on each search. */
   lockedKbIds?: () => string[]
+  /** Search only indexed document text, without model-backed channels. */
+  keywordOnly?: () => boolean
   /** How many knowledge chunks to keep after grouping; default no-cap. */
   chunkLimit?: number
   /** Debounce delay in ms. */
@@ -254,6 +256,7 @@ export function useCmdkSearch(options: {
     // narrows the scope and also disables message search (out of scope).
     const locked = options.lockedKbIds?.() || []
     const scoped = locked.length > 0
+    const keywordOnly = options.keywordOnly?.() === true
     let knowledgeAvailable = true
     let kbIds: string[]
     if (scoped) {
@@ -267,7 +270,11 @@ export function useCmdkSearch(options: {
     const knowledgePromise = !knowledgeAvailable
       ? Promise.reject(new Error('Knowledge base discovery failed'))
       : kbIds.length > 0
-        ? knowledgeSemanticSearch({ query: q, knowledge_base_ids: kbIds })
+        ? knowledgeSemanticSearch({
+            query: q,
+            knowledge_base_ids: kbIds,
+            ...(keywordOnly ? { disable_vector_match: true, rerank: { enabled: false } } : {}),
+          })
             .then((res: any) => {
               // A nil Go slice is serialized as null, which is a valid empty result.
               if (!res?.success || (res.data !== null && !Array.isArray(res.data))) {
@@ -277,7 +284,7 @@ export function useCmdkSearch(options: {
             })
         : Promise.resolve([])
 
-    const messagesPromise = scoped
+    const messagesPromise = scoped || keywordOnly
       ? Promise.resolve({ items: [], total: 0 })
       : searchMessages({ query: q, mode: 'hybrid', limit: 30 })
           .then((res: any) => {
@@ -325,7 +332,7 @@ export function useCmdkSearch(options: {
         kb_name: getKbName(item.knowledge_base_id),
         content: item.content || '',
         matched_content: item.matched_content,
-        match_type: item.match_type || 'vector',
+        match_type: keywordOnly ? 'keyword' : item.match_type || 'vector',
         score: item.score || 0,
       })
     }
@@ -365,11 +372,12 @@ export function useCmdkSearch(options: {
     void runSearch(trimmed, ++requestSeq)
   }
 
-  watch([query, lockedSignature], ([val]) => {
+  watch([query, lockedSignature, () => options.keywordOnly?.() === true], ([val, , keywordOnly], [, , previousKeywordOnly]) => {
     const seq = ++requestSeq
     searchFailures.value = []
     hasSearched.value = false
     if (debounceTimer) clearTimeout(debounceTimer)
+    if (keywordOnly !== previousKeywordOnly) clearResults()
     const trimmed = (val as string).trim()
     if (!trimmed) {
       loading.value = false

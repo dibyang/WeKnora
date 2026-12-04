@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { highlightText } from './useHighlight.ts'
+import { highlightExcerpt } from './useHighlight'
 
-const mark = (text: string) => `<mark class="search-highlight">${text}</mark>`
-
-test('matches keywords only in the input text', () => {
-  assert.equal(highlightText('diagram class search mark', 'diagram class search mark'),
-    [mark('diagram'), mark('class'), mark('search'), mark('mark')].join(' '))
+test('keyword excerpts center on late hits and omit Markdown formatting and link URLs', () => {
+  const source = '# Guide\n\n' + 'Introductory text. '.repeat(25) +
+    '\n\n## **源文件**\n\n参阅 [编码规范](https://example.test/style) 和 `UTF-8`。'
+  const excerpt = highlightExcerpt(source, '源文件')
+  assert.match(excerpt, /^…/)
+  assert.match(excerpt, /<mark class="search-highlight">源文件<\/mark> 参阅 编码规范 和 UTF-8/)
+  assert.doesNotMatch(excerpt, /https:|\*\*|##/)
 })
 
-test('escapes both matched and unmatched text without matching HTML entities', () => {
-  assert.equal(highlightText('<b>& amp</b>', 'amp &'), `&lt;b&gt;${mark('&amp;')} ${mark('amp')}&lt;/b&gt;`)
-})
-
-test('treats query words as literals and handles shared prefixes', () => {
-  assert.equal(highlightText('C++ and CLASS', 'c c++ class'), `${mark('C++')} and ${mark('CLASS')}`)
+test('keyword excerpts escape content and treat search punctuation literally', () => {
+  const excerpt = highlightExcerpt('`a+b <example>` <img src="https://example.test/image">', 'a+b')
+  assert.equal(excerpt, '<mark class="search-highlight">a+b</mark> &lt;example&gt;')
 })

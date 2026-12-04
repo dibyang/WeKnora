@@ -16,9 +16,11 @@ const flush = async () => {
 type Host = {
   tag: string
   props: Record<string, any>
+  style: { display: string }
   children: Host[]
   parent: Host | null
   addEventListener(): void
+  focus(): void
   querySelector(): null
 }
 
@@ -79,19 +81,23 @@ async function fixture(options: { kbId?: string; unsupported?: boolean; missingK
         if (name === 'vue-router') return { useRouter: () => router, useRoute: () => route }
         if (name === 'pinia') return { storeToRefs: () => toRefs(store) }
         if (name === '@/stores/commandPalette') return { useCommandPaletteStore: () => store }
-        if (name === '@/stores/auth') return { useAuthStore: () => ({ hasRole: () => false }) }
+        if (name === '@/stores/auth') {
+          return { useAuthStore: () => ({ currentTenantId: 1, hasRole: (role: string) => role === 'admin' }) }
+        }
         if (name === '@/stores/deploymentCapabilities') {
           return { useDeploymentCapabilitiesStore: () => ({ isSupported: () => true }) }
         }
         if (name === './GlobalCommandPalette/useSearch') return { useCmdkSearch: () => search }
-        if (name === './GlobalCommandPalette/useHighlight') return { highlightText: (text: string) => text }
+        if (name === './GlobalCommandPalette/useHighlight') {
+          return { highlightText: (text: string) => text, highlightExcerpt: (text: string) => text }
+        }
         if (name === './GlobalCommandPalette/useStartChat') return { useStartChat: () => ({ startChat: (...args: unknown[]) => chats.push(args) }) }
         if (name === './GlobalCommandPalette/commands') return { buildCommands: () => [], filterCommands: () => [] }
         if (name === './GlobalCommandPalette/ResultItem.vue') return ResultItem
         if (name === './GlobalCommandPalette/ResultGroup.vue') return passSlots
         if (name === './ChatReferenceSourceView.vue') return component('./ChatReferenceSourceView.vue')
         // The real source view resolves the KB name through the shared cache.
-        if (name === '@/stores/chatResources') return { useChatResourcesStore: () => ({ fetchKnowledgeBaseById: async () => ({ name: 'Travel knowledge base' }) }) }
+        if (name === '@/stores/chatResources') return { useChatResourcesStore: () => ({ fetchKnowledgeBaseById: async () => ({ name: 'Travel knowledge base', tenant_id: 1 }) }) }
         if (name === '@/components/document-preview.vue') return Preview
         if (name === '@/api/knowledge-base/index') return {
           getKnowledgeDetails: async (id: string) => {
@@ -111,7 +117,7 @@ async function fixture(options: { kbId?: string; unsupported?: boolean; missingK
     return exports
   }
 
-  const node = (tag = ''): Host => markRaw({ tag, props: {}, children: [], parent: null, addEventListener() {}, querySelector: () => null })
+  const node = (tag = ''): Host => markRaw({ tag, props: {}, style: { display: '' }, children: [], parent: null, addEventListener() {}, focus() {}, querySelector: () => null })
   const renderer = createRenderer<Host, Host>({
     createElement: tag => node(tag), createText: () => node('#text'), createComment: () => node('#comment'),
     insert(child, parent, anchor) {
@@ -138,7 +144,10 @@ async function fixture(options: { kbId?: string; unsupported?: boolean; missingK
     setup(_props, { emit, slots }) { return () => h('drawer', [h('close-drawer', { onClick: () => emit('close') }), slots.default?.()]) },
   }))
   app.component('t-popup', passSlots)
-  for (const name of ['t-icon', 't-loading', 't-button']) app.component(name, { render: () => null })
+  app.component('t-button', defineComponent({
+    setup(_props, { slots }) { return () => h('button', slots.default?.()) },
+  }))
+  for (const name of ['t-icon', 't-loading']) app.component(name, { render: () => null })
   const root = node('root')
   app.mount(root)
   await flush()
@@ -149,12 +158,25 @@ async function fixture(options: { kbId?: string; unsupported?: boolean; missingK
     return result
   }
   const click = async (tag: string, index?: number) => { find(tag, index).props.onClick(); await flush() }
+  const keywordToggle = () => {
+    const toggle = descendants(root).find(el => el.tag === 'button' && 'aria-pressed' in el.props)
+    assert.ok(toggle)
+    return toggle
+  }
+  const toggleKeywordOnly = async () => {
+    const nextMode = descendants(root).find(el => el.tag === 'button' && el.props['aria-pressed'] === false)
+    assert.ok(nextMode)
+    nextMode.props.onClick()
+    await flush()
+  }
   const key = async (key: string, cmd = false) => {
     find('dialog').children.find(el => el.props.class === 'cmdk')!.props.onKeydown({ key, metaKey: cmd, preventDefault() {} })
     await flush()
   }
   const open = async () => { store.initialQuery = 'travel'; store.open = true; await flush() }
-  return { store, route, requests, pushed, recent, events, chats, find, click, key, open, preview: () => preview, hasDrawer: () => descendants(root).some(el => el.tag === 'drawer'), dispose: () => app.unmount() }
+  return { store, route, requests, pushed, recent, events, chats, find, click, key, open, toggleKeywordOnly,
+    keywordOnly: () => keywordToggle().props['aria-pressed'],
+    preview: () => preview, hasDrawer: () => descendants(root).some(el => el.tag === 'drawer'), dispose: () => app.unmount() }
 }
 
 test('mouse and keyboard open different chunks of the same document using current source evidence', async t => {
@@ -211,9 +233,10 @@ test('route changes and reopening the palette dismiss an existing source drawer'
   assert.equal(f.hasDrawer(), false)
 })
 
-test('Command-Enter keeps starting a chat scoped to the document', async t => {
+test('Command-Enter starts a chat scoped to the document after switching to mixed search', async t => {
   const f = await fixture()
   t.after(f.dispose)
+  await f.toggleKeywordOnly()
   await f.key('Enter', true)
   assert.equal(f.hasDrawer(), false)
   assert.equal(f.requests.length, 0)
@@ -221,6 +244,27 @@ test('Command-Enter keeps starting a chat scoped to the document', async t => {
   assert.equal(f.chats[0][0], 'travel')
   assert.equal((f.chats[0][1] as string[])[0], 'travel-kb')
   assert.equal((f.chats[0][2] as string[])[0], 'handbook')
+})
+
+test('the default keyword mode opens the source even with Command-Enter', async t => {
+  const f = await fixture()
+  t.after(f.dispose)
+  assert.equal(f.keywordOnly(), true)
+  await f.key('Enter', true)
+  assert.equal(f.hasDrawer(), true)
+  assert.equal(f.preview().knowledgeId, 'handbook')
+  assert.equal(f.chats.length, 0)
+})
+
+test('reopening the palette restores keyword mode after switching to mixed search', async t => {
+  const f = await fixture()
+  t.after(f.dispose)
+  assert.equal(f.keywordOnly(), true)
+  await f.toggleKeywordOnly()
+  assert.equal(f.keywordOnly(), false)
+  await f.key('Escape')
+  await f.open()
+  assert.equal(f.keywordOnly(), true)
 })
 
 test('a result without a knowledge base closes the palette without opening a source', async t => {

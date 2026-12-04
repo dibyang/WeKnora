@@ -71,6 +71,10 @@ export default {
     askUser: 'Вопрос пользователю'
   },
   commandPalette: {
+    searchMode: 'Режим поиска',
+    mixedSearch: 'Гибридный поиск',
+    keywordOnly: 'Только по ключевым словам',
+    keywordPlaceholder: 'Поиск по тексту документов…',
     placeholder: 'Поиск по базам знаний, файлам, диалогам…',
     clearRecent: 'Очистить',
     retrieval: 'Параметры поиска',
@@ -105,6 +109,7 @@ export default {
       keyword: 'Ключ.'
     },
     group: {
+      passages: 'Фрагменты документов',
       chunks: 'Файлы базы знаний',
       messages: 'Сообщения',
       kbs: 'Базы знаний',

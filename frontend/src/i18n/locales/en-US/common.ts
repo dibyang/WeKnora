@@ -591,6 +591,10 @@ export default {
     videoNotSupported: 'Your browser does not support video playback'
   },
   commandPalette: {
+    searchMode: 'Search mode',
+    mixedSearch: 'Hybrid search',
+    keywordOnly: 'Keywords only',
+    keywordPlaceholder: 'Search document text by keyword…',
     placeholder: 'Search knowledge bases, files, conversations…',
     clearRecent: 'Clear',
     retrieval: 'Retrieval settings',
@@ -604,6 +608,7 @@ export default {
       remove: 'Remove scope (Backspace)'
     },
     group: {
+      passages: 'Document passages',
       chunks: 'Files',
       messages: 'Messages',
       kbs: 'Knowledge bases',

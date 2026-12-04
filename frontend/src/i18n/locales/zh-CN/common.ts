@@ -71,6 +71,10 @@ export default {
     askUser: '向用户提问'
   },
   commandPalette: {
+    searchMode: '检索方式',
+    mixedSearch: '混合检索',
+    keywordOnly: '纯关键词',
+    keywordPlaceholder: '输入关键词搜索文档正文…',
     placeholder: '搜索知识库、文件、对话…',
     clearRecent: '清除',
     retrieval: '检索参数',
@@ -105,6 +109,7 @@ export default {
       keyword: '关键字'
     },
     group: {
+      passages: '正文片段',
       chunks: '知识库文件',
       messages: '对话消息',
       kbs: '知识库',
