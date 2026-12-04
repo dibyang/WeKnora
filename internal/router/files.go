@@ -186,6 +186,9 @@ func newFileServeHandler(
 		if !ok {
 			return
 		}
+		if !allowParsedContentFile(c, filePath, tenant.ID) {
+			return
+		}
 
 		// A registered resource's tenant is authoritative. Physical provider
 		// paths remain an internal locator and are not required to encode access
@@ -217,7 +220,7 @@ func newFileServeHandler(
 		}
 
 		contentType, inline := secutils.SafeContentTypeByFilename(filePath)
-		streamStoredFile(c, reader, contentType, inline, "public, max-age=86400", "/files", filePath)
+		streamStoredFile(c, reader, contentType, inline, "private, no-store", "/files", filePath)
 	}
 }
 
@@ -421,6 +424,9 @@ func newMessageScopedFileServeHandler(
 func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfaces.TenantService,
 	global interfaces.FileService, resolver interfaces.StorageBackendResolver, tag string,
 ) {
+	if !allowParsedContentFile(c, file.Path, file.OwnerTenantID) {
+		return
+	}
 	ctx := types.WithExecutionTenant(c.Request.Context(), file.OwnerTenantID)
 	tenant, err := tenants.GetTenantByID(ctx, file.OwnerTenantID)
 	if err != nil || tenant == nil {
@@ -455,6 +461,18 @@ func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfa
 	}); err != nil {
 		logger.Warnf(ctx, "%s stream failed: %v", tag, err)
 	}
+}
+
+// Parsed media lives in the exports namespace, distinct from uploaded originals.
+// Validate the resolved locator so legacy paths and resource handles share the
+// same authorization boundary.
+func allowParsedContentFile(c *gin.Context, path string, ownerTenantID uint64) bool {
+	if !types.IsRestrictedKnowledgeFileReader(c.Request.Context()) ||
+		secutils.ValidateKBScopedStoragePath(path, ownerTenantID) == nil {
+		return true
+	}
+	c.JSON(http.StatusForbidden, gin.H{"error": "Original files require administrator access"})
+	return false
 }
 
 func fileAccessError(c *gin.Context, err error) bool {

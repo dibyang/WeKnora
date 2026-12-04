@@ -97,7 +97,7 @@ func TestKnowledgeDownloadRejectsTenantViewer(t *testing.T) {
 func TestKnowledgeDownloadRejectsReadOnlySharedKB(t *testing.T) {
 	engine := newKnowledgeDownloadRouteTestEngine(
 		t,
-		types.TenantRoleContributor,
+		types.TenantRoleAdmin,
 		&types.Knowledge{ID: "knowledge-shared", KnowledgeBaseID: "kb-shared", TenantID: 2},
 		&types.KnowledgeBase{ID: "kb-shared", TenantID: 2},
 		&downloadKBShareStub{permission: types.OrgRoleViewer, source: 2},
@@ -108,6 +108,25 @@ func TestKnowledgeDownloadRejectsReadOnlySharedKB(t *testing.T) {
 	engine.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusForbidden, rec.Code, "body=%s", rec.Body.String())
+}
+
+func TestDocumentOriginalsAreDeniedToInteractiveReaders(t *testing.T) {
+	for _, role := range []types.TenantRole{types.TenantRoleViewer, types.TenantRoleContributor} {
+		t.Run(string(role), func(t *testing.T) {
+			engine := newKnowledgeDownloadRouteTestEngine(t, role,
+				&types.Knowledge{ID: "document", KnowledgeBaseID: "library", TenantID: 1},
+				&types.KnowledgeBase{ID: "library", TenantID: 1}, nil)
+			for _, path := range []string{"download", "preview"} {
+				rec := httptest.NewRecorder()
+				engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/knowledge/document/"+path, nil))
+				require.Equal(t, http.StatusForbidden, rec.Code, path)
+			}
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost,
+				"/api/v1/knowledge-bases/library/knowledge/batch-download", bytes.NewBufferString(`{"ids":["document"]}`)))
+			require.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
 }
 
 func TestBatchKnowledgeDownloadRejectsTenantViewer(t *testing.T) {

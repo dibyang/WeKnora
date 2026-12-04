@@ -337,6 +337,14 @@ const canEdit = computed(() => {
   return orgStore.canEditKB(kbId.value, false);
 });
 
+const canEditDocuments = computed(() => {
+  if (canEdit.value) return true;
+  const kb = kbInfo.value;
+  const activeTenant = Number(authStore.currentTenantId || 0);
+  return Boolean(kb && kb.type === 'document' && !kb.is_temporary && !isViaShare.value &&
+    activeTenant > 0 && Number(kb.tenant_id) === activeTenant && authStore.hasRole('contributor'));
+});
+
 // Can manage (delete, settings, etc.): same permission-first rule. For
 // shared KBs only an 'admin' share grant qualifies — editor/viewer (and
 // even being the creator viewed via share) never grant delete/settings.
@@ -360,11 +368,7 @@ const canManage = computed(() => {
 // the local tenant role is irrelevant — canEdit already encodes the share
 // grant, so trust it.
 const canMutateKnowledge = computed(() => {
-  if (!canEdit.value) return false;
-  if (isViaShare.value) return true;
-  if (isOwner.value) return true;
-  if (authStore.hasRole('admin')) return true;
-  return authStore.hasRole('contributor');
+  return canDownloadKnowledge.value;
 });
 
 // Downloading returns the original source file, which is intentionally more
@@ -372,9 +376,9 @@ const canMutateKnowledge = computed(() => {
 // Viewer can never download; for cross-tenant KBs the effective share
 // permission must additionally be Editor or Admin.
 const canDownloadKnowledge = computed(() => {
-  if (!authStore.hasRole('contributor')) return false;
+  if (!authStore.hasRole('admin')) return false;
   const permission = effectiveKBPermission.value;
-  return !permission || permission === 'owner' || permission === 'admin' || permission === 'editor';
+  return permission ? permissionCanManageKB(permission) : !isViaShare.value;
 });
 
 const knowledgeList = ref<Array<{ id: string; name: string; type?: string }>>([]);
@@ -1963,7 +1967,7 @@ const openUploadConfirmDialog = async (files: File[], urls: string[] = []) => {
 };
 
 const handleUploadSourceFiles = (files: File[]) => {
-  if (!ensureDocumentKbReady()) return;
+  if (!canEditDocuments.value || !ensureDocumentKbReady()) return;
   if (files.length === 0) return;
   openUploadConfirmDialog(files);
 };
@@ -1974,7 +1978,7 @@ const handleUploadSourceUrl = (url: string) => {
 };
 
 const handleManualCreate = () => {
-  if (!ensureDocumentKbReady()) return;
+  if (!canEditDocuments.value || !ensureDocumentKbReady()) return;
   uiStore.openManualEditor({
     mode: 'create',
     kbId: kbId.value,
@@ -2006,8 +2010,8 @@ const handleKnowledgeDropdownSelect = (data: { value: string }) => {
   router.push(`/platform/knowledge-bases/${data.value}`);
 };
 
-const handleManualEdit = (index: number, item: KnowledgeCard) => {
-  if (isFAQ.value) return;
+const handleManualEdit = (index: number, item: { id: string; knowledge_base_id?: string }) => {
+  if (isFAQ.value || !canEditDocuments.value) return;
   if (cardList.value[index]) {
     cardList.value[index].isMore = false;
   }
@@ -2242,7 +2246,7 @@ const isManualDraftKnowledge = (item: KnowledgeCard) =>
 
 const openKnowledgeItem = (item: KnowledgeCard) => {
   if (shouldSuppressDocClick()) return;
-  if (canEdit.value && isManualDraftKnowledge(item)) {
+  if (canEditDocuments.value && isManualDraftKnowledge(item)) {
     const index = cardList.value.findIndex((c) => c.id === item.id);
     if (index >= 0) {
       handleManualEdit(index, item);
@@ -2543,7 +2547,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       </div>
 
       <!-- Image Gallery (4th tab) -->
-      <ImageGallery v-if="activeKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" :can-edit="canEdit" @open-source-doc="openSourceDoc" />
+      <ImageGallery v-if="activeKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" :can-edit="canEdit" :can-download="canDownloadKnowledge" @open-source-doc="openSourceDoc" />
 
       <!-- wiki/graph tabs only exist on wiki KBs; a stale tab (?tab= or one
            carried over from a previous KB) falls back to documents. -->
@@ -2698,9 +2702,9 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                       </button>
                     </t-tooltip>
                   </div>
-                  <div v-if="canEdit" class="doc-filter-actions">
+                  <div v-if="canEditDocuments" class="doc-filter-actions">
                     <KbUploadSourceDropdown ref="uploadSourceRef" :accept-file-types="acceptFileTypes"
-                      :supported-file-types="[...supportedFileTypes]" include-manual trigger-icon="add" :trigger-label="t('knowledgeBase.addDocument')"
+                      :supported-file-types="[...supportedFileTypes]" include-manual :include-url="canEdit" trigger-icon="add" :trigger-label="t('knowledgeBase.addDocument')"
                       trigger-class="content-bar-icon-btn" data-guide="kb-detail-add-doc"
                       :tooltip="t('knowledgeBase.addDocument')" placement="bottom-right" @files="handleUploadSourceFiles"
                       @url="handleUploadSourceUrl" @manual="handleManualCreate" />
@@ -2830,7 +2834,8 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       </template>
 
       <!-- DocContent drawer (shared by documents tab and wiki source refs) -->
-      <DocContent ref="docContentRef" :visible="isCardDetails" :details="details" :canEditKB="canEdit"
+      <DocContent ref="docContentRef" :visible="isCardDetails" :details="details" :canEditKB="canMutateKnowledge" :can-edit-content-kb="canEditDocuments"
+        @edit-manual="handleManualEdit(-1, details)"
         :canDownloadKB="canDownloadKnowledge" :kbId="kbId"
         @closeDoc="closeDoc" @getDoc="getDoc" @summaryStateChange="syncDocumentSummaryState">
       </DocContent>
@@ -2838,7 +2843,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
   </template>
   <template v-else>
     <div class="faq-manager-wrapper">
-      <FAQEntryManager v-if="kbId" :kb-id="kbId" />
+      <FAQEntryManager v-if="kbId" :kb-id="kbId" :can-export="canDownloadKnowledge" />
     </div>
   </template>
 

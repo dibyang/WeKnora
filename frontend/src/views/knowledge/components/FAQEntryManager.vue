@@ -142,7 +142,7 @@
                 </t-tooltip>
               </template>
               <!-- 导出 -->
-              <t-dropdown :options="faqExportOptions" trigger="click" placement="bottom-right"
+              <t-dropdown v-if="props.canExport" :options="faqExportOptions" trigger="click" placement="bottom-right"
                 @click="handleFaqAction">
                 <t-tooltip :content="$t('knowledgeEditor.faqExport.exportButton')" placement="top">
                   <t-button variant="text" theme="default" class="content-bar-icon-btn" size="small"
@@ -941,6 +941,7 @@ interface FAQEntryPayload {
 
 const props = defineProps<{
   kbId: string
+  canExport?: boolean
 }>()
 
 const { t } = useI18n()

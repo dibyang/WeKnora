@@ -23,6 +23,7 @@ const props = defineProps<{
   resolveSrc: (url: string) => Promise<string>
   attrRows: (img: ImageAsset) => GalleryAttrRow[]
   canEdit?: boolean
+  canDownload?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -363,7 +364,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               </button>
             </t-tooltip>
             <span class="igv-tools__sep" />
-            <t-tooltip :content="t(`${NS}.download`)">
+            <t-tooltip v-if="canDownload" :content="t(`${NS}.download`)">
               <button type="button" class="igv-tool" :disabled="!src" :aria-label="t(`${NS}.download`)" @click="download">
                 <t-icon name="download" />
               </button>

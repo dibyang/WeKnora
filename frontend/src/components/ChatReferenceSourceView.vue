@@ -47,6 +47,7 @@
       :toolbar-target="toolbarSlot"
       :locate="locate"
       @located="onLocated"
+      @preview-forbidden="onPreviewForbidden"
     />
 
     <div v-else-if="mode === 'web'" class="reference-source__web">
@@ -56,6 +57,9 @@
         {{ t('chat.referenceSourceOpenWeb') }}
       </t-button>
       <p class="reference-source__url">{{ meta.knowledgeSource }}</p>
+    </div>
+    <div v-else-if="mode === 'parsed'" class="reference-source__web reference-source__parsed">
+      <p class="reference-source__quote">{{ chunkContent }}</p>
     </div>
   </div>
 </template>
@@ -70,6 +74,7 @@ import DocumentPreview from '@/components/document-preview.vue'
 import ArtifactFileIcon from '@/views/chat/components/ArtifactFileIcon.vue'
 import { getChunkByIdOnly, getKnowledgeDetails } from '@/api/knowledge-base/index'
 import { useChatResourcesStore } from '@/stores/chatResources'
+import { useAuthStore } from '@/stores/auth'
 import { isKnownPreviewableFile } from '@/utils/filePreview'
 import type { ReferenceSourceTarget } from '@/utils/referenceSources'
 import {
@@ -98,11 +103,13 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const router = useRouter()
 const chatResources = useChatResourcesStore()
+const authStore = useAuthStore()
 // Provenance of the cited document: multi-KB (and cross-tenant shared) answers
 // need the source knowledge base visible, not only the document title.
 const kbName = ref('')
+const sourceKB = ref<{ tenant_id?: number | string; my_permission?: string } | null>(null)
 
-type Mode = 'loading' | 'file' | 'web' | 'none'
+type Mode = 'loading' | 'file' | 'web' | 'parsed' | 'none'
 type Status = 'idle' | 'locating' | 'found' | 'page' | 'block' | 'ambiguous' | 'stale' | 'missing' | 'partial'
 
 const mode = ref<Mode>('loading')
@@ -122,6 +129,7 @@ const meta = reactive({ fileName: '', fileType: '', knowledgeSource: '', knowled
 let loadVersion = 0
 /** The knowledge whose file the preview currently shows. */
 let shownKnowledgeId = ''
+let shownTenantId = ''
 
 const displayName = computed(() => meta.fileName || props.target.fileName || props.target.title || '')
 const displayTitle = computed(() => props.target.title || meta.title || displayName.value)
@@ -139,6 +147,7 @@ const documentHref = computed(() => {
 })
 
 const statusText = computed(() => {
+  if (mode.value === 'parsed') return t('commandPalette.group.passages')
   switch (status.value) {
     case 'locating':
       return t('chat.referenceSourceLocating')
@@ -178,15 +187,8 @@ async function loadMeta(version: number) {
   meta.title = props.target.title || ''
   sourceHash.value = ''
   kbName.value = ''
-  // Non-blocking: the shared keyed cache dedupes concurrent lookups and the
-  // same endpoint already serves the KB page this panel's "open document"
-  // button links to, so the user's read access is established either way.
-  if (props.target.knowledgeBaseId) {
-    chatResources
-      .fetchKnowledgeBaseById(props.target.knowledgeBaseId)
-      .then(kb => { if (version === loadVersion) kbName.value = kb?.name || '' })
-      .catch(() => {})
-  }
+  sourceKB.value = null
+  let kbId = props.target.knowledgeBaseId || ''
   try {
     const res: any = await getKnowledgeDetails(props.target.knowledgeId)
     if (version !== loadVersion) return
@@ -197,8 +199,16 @@ async function loadMeta(version: number) {
     meta.knowledgeSource = meta.knowledgeSource || data.source || ''
     meta.knowledgeType = data.type || ''
     meta.title = meta.title || data.title || ''
+    kbId = kbId || data.knowledge_base_id || ''
   } catch {
     // Without details the file name from the reference decides below.
+  }
+  if (kbId && version === loadVersion) {
+    const kb = await chatResources.fetchKnowledgeBaseById(kbId, true).catch(() => null)
+    if (version === loadVersion) {
+      sourceKB.value = kb
+      kbName.value = kb?.name || ''
+    }
   }
 }
 
@@ -289,10 +299,26 @@ async function loadChunk(version: number) {
 function resolveMode(): Mode {
   const type = (meta.knowledgeType || meta.fileType || '').toLowerCase()
   if (type === 'faq' || props.target.chunkType === 'faq') return 'none'
+  const kb = sourceKB.value
+  const sameSpace = Boolean(kb?.tenant_id && String(kb.tenant_id) === String(authStore.currentTenantId))
+  const fileAccess = authStore.hasRole('admin') && (kb?.my_permission
+    ? kb.my_permission === 'admin' : sameSpace)
+  if (!fileAccess) return parsedMode()
   if (isManual.value) return 'file'
   if (meta.fileName && isKnownPreviewableFile(meta.fileName, meta.fileType)) return 'file'
   if (isWebUrl(meta.knowledgeSource)) return 'web'
   return 'none'
+}
+
+function parsedMode(): Mode {
+  return chunkContent.value.trim() ? 'parsed' : 'none'
+}
+
+function onPreviewForbidden() {
+  status.value = 'idle'
+  locate.value = null
+  mode.value = parsedMode()
+  if (mode.value === 'none') emit('unavailable')
 }
 
 function buildLocate(): SourceLocateRequest {
@@ -311,11 +337,13 @@ async function load() {
   locate.value = null
   // Another citation in the open file: keep the preview mounted and only
   // move the highlight, instead of downloading and rendering the file again.
-  const sameFile = mode.value === 'file' && shownKnowledgeId === props.target.knowledgeId
+  const tenantId = String(authStore.currentTenantId)
+  const sameFile = mode.value === 'file' && shownKnowledgeId === props.target.knowledgeId && shownTenantId === tenantId
   if (!sameFile) mode.value = 'loading'
   await Promise.all([sameFile ? Promise.resolve() : loadMeta(version), loadChunk(version)])
   if (version !== loadVersion) return
   shownKnowledgeId = props.target.knowledgeId
+  shownTenantId = tenantId
   const next = resolveMode()
   mode.value = next
   if (next === 'none') {
@@ -353,7 +381,7 @@ function openWebSource() {
 }
 
 watch(
-  () => [props.target.chunkId, props.target.knowledgeId, props.target.anchorText],
+  () => [props.target.chunkId, props.target.knowledgeId, props.target.anchorText, authStore.currentTenantId],
   () => void load(),
   { immediate: true },
 )
@@ -470,6 +498,12 @@ watch(
   color: var(--td-text-color-primary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.reference-source__parsed {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .reference-source__url {

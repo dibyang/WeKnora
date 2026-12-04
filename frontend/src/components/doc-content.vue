@@ -43,7 +43,7 @@ const canDeleteGeneratedQuestion = computed(() => {
   if (props.canEditKB === true) return true;
   return authStore.hasRole('admin');
 });
-const canEditContent = canDeleteGeneratedQuestion;
+const canEditContent = computed(() => Boolean(props.canEditContentKb));
 
 type MetadataValueType = 'text' | 'number' | 'boolean' | 'null';
 interface MetadataDraftRow {
@@ -242,8 +242,8 @@ mermaid.initialize({
     topPadding: 50
   }
 });
-const props = defineProps(["visible", "details", "knowledgeType", "sourceInfo", "canEditKB", "canDownloadKB", "parse_status", "kbId"]);
-const emit = defineEmits(["closeDoc", "getDoc", "questionDeleted", "summaryStateChange"]);
+const props = defineProps(["visible", "details", "knowledgeType", "sourceInfo", "canEditKB", "canEditContentKb", "canDownloadKB", "parse_status", "kbId"]);
+const emit = defineEmits(["closeDoc", "getDoc", "questionDeleted", "summaryStateChange", "editManual"]);
 const assistant = useAssistantStore();
 const readingAssistantActions = computed(() => {
   const source = JSON.stringify({ knowledge_base_id: props.kbId, knowledge_id: props.details?.id });
@@ -752,7 +752,7 @@ const processedChunks = computed(() => {
 });
 
 const canPreview = (): boolean => {
-  if (props.details?.type !== 'file') return false;
+  if (!props.canDownloadKB || props.details?.type !== 'file') return false;
   const ft = resolveFilePreviewExt(props.details?.title, props.details?.file_type);
   if (!ft) return false;
   if (audioExtensions.has(ft)) return false; // 音频不走预览tab，播放器已内嵌
@@ -760,14 +760,14 @@ const canPreview = (): boolean => {
 };
 
 // 当文档详情加载完成时，file 类型自动切换到「预览」；音频类型使用 merged + 播放器
-watch(() => props.details?.id, (newId) => {
+watch([() => props.details?.id, () => props.canDownloadKB], ([newId, canDownload]) => {
   // 清理旧音频
   if (audioBlobUrl.value) {
     URL.revokeObjectURL(audioBlobUrl.value);
     audioBlobUrl.value = '';
   }
   if (!newId) return;
-  if (isAudioFile(props.details?.file_type)) {
+  if (canDownload && isAudioFile(props.details?.file_type)) {
     viewMode.value = 'merged'; // 音频默认全文视图，播放器已内嵌
     loadAudioPreview();
   } else if (props.details?.type === 'file' && canPreview()) {
@@ -798,7 +798,7 @@ const audioBlobUrl = ref('');
 const audioLoading = ref(false);
 
 const loadAudioPreview = async () => {
-  if (!props.details?.id || audioBlobUrl.value) return;
+  if (!props.canDownloadKB || !props.details?.id || audioBlobUrl.value) return;
   audioLoading.value = true;
   try {
     const blob = await previewKnowledgeFile(props.details.id);
@@ -1606,6 +1606,11 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
             <div class="doc-drawer-header-title">{{ getDisplayTitle() }}</div>
           </div>
           <div class="header-actions">
+            <t-button v-if="canEditContent && details.type === 'manual'" class="header-action-btn" size="small"
+              variant="text" shape="square" theme="default" :title="$t('knowledgeBase.editDocument')"
+              @click="emit('editManual')">
+              <template #icon><t-icon name="edit" size="16px" /></template>
+            </t-button>
             <t-button v-if="canDownloadKB && (details.type === 'file' || details.type === 'manual')" class="header-action-btn" size="small"
               variant="text" shape="square" theme="default" :title="$t('common.download') || 'Download'"
               @click="downloadFile()">
@@ -1857,7 +1862,7 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
           </div>
 
           <!-- 音频播放器（音频文件时固定显示在内容区顶部） -->
-          <div v-if="isAudioFile(details.file_type)" class="audio-player-section">
+          <div v-if="canDownloadKB && isAudioFile(details.file_type)" class="audio-player-section">
             <div v-if="audioLoading" class="audio-loading">
               <t-loading size="small" />
               <span>{{ $t('preview.audioLoading') }}</span>
@@ -1995,7 +2000,7 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
                                 <template v-else>
                                   <span class="question-text">{{ question.question }}</span>
                                   <div class="question-actions">
-                                    <t-tooltip v-if="canEditContent && !question.id.startsWith('legacy-')"
+                                    <t-tooltip v-if="canDeleteGeneratedQuestion && !question.id.startsWith('legacy-')"
                                       :content="$t('common.edit')" placement="top">
                                       <t-button class="icon-action-btn" theme="default" variant="text" shape="square"
                                         size="small" @click.stop="startQuestionEdit(chunk.original, question)">

@@ -35,6 +35,16 @@ func CallerFromContext(ctx context.Context) Caller {
 	return Caller{TenantID: tenantID, UserID: userID, Role: TenantRoleFromContext(ctx)}
 }
 
+// IsRestrictedKnowledgeFileReader reports whether an interactive member is
+// restricted to parsed knowledge content. Automation uses API-key capabilities.
+func IsRestrictedKnowledgeFileReader(ctx context.Context) bool {
+	if _, ok := TenantAPIKeyScopeFromContext(ctx); ok {
+		return false
+	}
+	caller := CallerFromContext(ctx)
+	return caller.UserID != "" && (caller.Role == TenantRoleViewer || caller.Role == TenantRoleContributor)
+}
+
 // WithExecutionTenant changes repository/model scope, never authorization.
 // It does not grant access to any resources in the destination tenant.
 func WithExecutionTenant(ctx context.Context, tenantID uint64) context.Context {

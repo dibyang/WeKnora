@@ -79,6 +79,7 @@ const props = defineProps<{
 export type SourceLocateResult = { found: boolean; precise: boolean; granularity?: string; reason?: string };
 
 const emit = defineEmits<{
+  previewForbidden: []
   located: [result: SourceLocateResult];
 }>();
 
@@ -610,6 +611,11 @@ async function loadPreview() {
     // PPTX renders asynchronously and locates from its rendered event.
     if (kind !== 'pptx') scheduleLocate();
   } catch (err: any) {
+    if (props.sourceMode && props.knowledgeId && props.active && getPreviewSourceKey() === sourceKey &&
+      (err?.$httpStatus ?? err?.status ?? err?.response?.status) === 403) {
+      emit('previewForbidden');
+      return;
+    }
     console.error('Document preview failed:', err);
     error.value = err?.message || t('preview.loadFailed');
   } finally {

@@ -133,7 +133,7 @@ func DefaultMode(ctx context.Context) Mode {
 //     so handing it anonymous file URLs would widen its scope from "chunk text"
 //     to "file bytes" through the back door.
 func ResolveMode(ctx context.Context, queryValue string) (Mode, error) {
-	if HandleModeForced(ctx) {
+	if HandleModeForced(ctx) || types.IsRestrictedKnowledgeFileReader(ctx) {
 		return ModeHandle, nil
 	}
 	mode, err := requestedMode(ctx, queryValue)

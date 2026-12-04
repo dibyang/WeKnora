@@ -18,6 +18,7 @@ import GallerySourcePicker from './GallerySourcePicker.vue'
 const props = defineProps<{
   knowledgeBaseId: string
   canEdit?: boolean
+  canDownload?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -979,6 +980,7 @@ watch(
       :resolve-src="resolveImageSrc"
       :attr-rows="attrRows"
       :can-edit="props.canEdit"
+      :can-download="props.canDownload"
       @select="(i: number) => (viewerIndex = i)"
       @load-more="onViewerLoadMore"
       @close="closeViewer"

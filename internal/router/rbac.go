@@ -607,6 +607,38 @@ func (g *rbacGuards) KBAccessWriteFromKnowledgeIDParam(param string) gin.Handler
 	)
 }
 
+// departmentDocumentWrite runs after KBAccessWrite and extends content editing
+// to Contributors in the document KB's own workspace.
+func departmentDocumentWrite(fallback gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		grant, ok := middleware.KBAccessFromContext(c)
+		if ok && grant.KnowledgeBase != nil && grant.Caller.UserID != "" &&
+			grant.Caller.TenantID != 0 && grant.Caller.TenantID == grant.KnowledgeBase.TenantID &&
+			grant.Caller.Role == types.TenantRoleContributor &&
+			grant.KnowledgeBase.Type == types.KnowledgeBaseTypeDocument && !grant.KnowledgeBase.IsTemporary {
+			c.Next()
+			return
+		}
+		fallback(c)
+	}
+}
+
+// requireKnowledgeOriginalAccess runs after a scoped KB access check. API key
+// capabilities remain separate from the interactive workspace roles.
+func requireKnowledgeOriginalAccess(c *gin.Context) {
+	if _, ok := types.TenantAPIKeyScopeFromContext(c.Request.Context()); ok {
+		c.Next()
+		return
+	}
+	grant, ok := middleware.KBAccessFromContext(c)
+	if ok && grant.Caller.Role.HasPermission(types.TenantRoleAdmin) &&
+		grant.Permission.HasPermission(types.OrgRoleAdmin) {
+		c.Next()
+		return
+	}
+	c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Original files require administrator access"})
+}
+
 // KBAccessReadFromChunkIDParam walks chunk_id -> kb_id (using the
 // chunk's denormalised KnowledgeBaseID column). Used by
 // /chunks/by-id/:id read routes.
