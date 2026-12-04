@@ -75,6 +75,18 @@ test('refreshes the model selectors on a model change', async t => {
   assert.equal(api.listAgents.mock.callCount(), 0)
 })
 
+test('the active workspace default is the first chat model for a new composer', async t => {
+  const { store } = setup(t)
+  store.replaceModels([
+    { id: 'cpu', type: 'KnowledgeQA', status: 'active' },
+    { id: 'embedding', type: 'Embedding', status: 'active', is_default: true },
+    { id: 'gpu', type: 'KnowledgeQA', status: 'active', is_default: true },
+    { id: 'cloud', type: 'KnowledgeQA', status: 'active' },
+  ] as Parameters<typeof store.replaceModels>[0])
+  assert.deepEqual(Array.from<{ id: string }, string>(store.chatModels, (model) => model.id), ['gpu', 'cpu', 'cloud'])
+  assert.deepEqual(Array.from<{ id: string }, string>(store.allModels, (model) => model.id), ['cpu', 'embedding', 'gpu', 'cloud'])
+})
+
 test('ignores unknown areas', async t => {
   const { api, emit } = setup(t)
   emit(change('unknown.update'))

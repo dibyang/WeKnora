@@ -39,7 +39,15 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   const sandboxConfigs = ref<SandboxConfigRecord[]>([])
 
   const validKnowledgeBases = computed(() => rawKnowledgeBases.value.filter(isKbModelReady))
-  const chatModels = computed(() => allModels.value.filter((m) => m.type === 'KnowledgeQA'))
+  const chatModels = computed(() => {
+    const models = allModels.value.filter((model) => model.type === 'KnowledgeQA')
+    const defaultIndex = models.findIndex((model) => model.is_default && model.status === 'active')
+    if (defaultIndex > 0) {
+      const [defaultModel] = models.splice(defaultIndex, 1)
+      models.unshift(defaultModel)
+    }
+    return models
+  })
 
   const knowledgeBasesResource = createCachedResource(
     async () => {
