@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	filesvc "github.com/Tencent/WeKnora/internal/application/service/file"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -92,13 +93,30 @@ func (r *FileServiceResolver) WithContext(ctx context.Context) *FileServiceResol
 	return r
 }
 
-// ResolveFileService implements Resolver.
-func (r *FileServiceResolver) ResolveFileService(filePath string) interfaces.FileService {
+// CheckPublicLink also applies to cached URLs in an in-flight response.
+func (r *FileServiceResolver) CheckPublicLink(filePath string) error {
 	if r.authorize != nil {
 		if err := r.authorize(r.ctx, filePath); err != nil {
-			logger.Warnf(r.ctx, "resource URL access denied: src=%s err=%v", filePath, err)
-			return nil
+			return err
 		}
+	}
+	if store := access.DocumentStore(r.ctx); store != nil {
+		blocked, err := store.FileRequiresDocumentAccess(r.ctx, filePath, filePath)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return access.ErrForbidden
+		}
+	}
+	return nil
+}
+
+// ResolveFileService implements Resolver.
+func (r *FileServiceResolver) ResolveFileService(filePath string) interfaces.FileService {
+	if err := r.CheckPublicLink(filePath); err != nil {
+		logger.Warnf(r.ctx, "resource URL access denied: src=%s err=%v", filePath, err)
+		return nil
 	}
 	if _, ok := types.ParseResourcePath(filePath); ok {
 		if r.resourceCatalog != nil {

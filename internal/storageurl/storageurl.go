@@ -117,6 +117,12 @@ func (w *Rewriter) ref(ctx context.Context, ref string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if cached, ok := w.memo[ref]; ok {
+		if guard, ok := w.resolver.(interface{ CheckPublicLink(string) error }); ok {
+			if err := guard.CheckPublicLink(ref); err != nil {
+				delete(w.memo, ref)
+				return ref
+			}
+		}
 		return cached
 	}
 	resolved := w.resolve(ctx, ref)

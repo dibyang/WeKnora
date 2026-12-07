@@ -3,6 +3,7 @@ import { useAssistantDataChange } from '@/utils/assistantDataChange';
 import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
 import { MessagePlugin } from "tdesign-vue-next";
 import DocContent from "@/components/doc-content.vue";
+import DocumentAccessSettings from "@/components/DocumentAccessSettings.vue";
 import useKnowledgeBase from '@/hooks/useKnowledgeBase';
 import { useRoute, useRouter } from 'vue-router';
 import EmptyKnowledge from '@/components/empty-knowledge.vue';
@@ -89,9 +90,11 @@ import { useMarqueeSelect } from '@/hooks/useMarqueeSelect';
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext';
 import type { ParserEngineInfo } from '@/api/system';
 const route = useRoute();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const kbId = computed(() => (route.params as any).kbId as string || '');
 const kbInfo = ref<any>(null);
+const documentAccessSettings = ref(false);
+const documentAccessLabel = computed(() => locale.value.startsWith('zh') ? '文档权限' : 'Document access');
 const uploadSourceRef = ref<InstanceType<typeof KbUploadSourceDropdown> | null>(null);
 const kbLoading = ref(false);
 const docListLoading = ref(true);
@@ -311,7 +314,10 @@ const isViaShare = computed(() => !!currentSharedKb.value);
 // Effective permission: from direct org share list or from GET /knowledge-bases/:id (e.g. agent-visible KB).
 // Declared first: the canEdit / canManage gates below treat an explicit
 // cross-tenant grant as the single source of truth.
-const effectiveKBPermission = computed(() => orgStore.getKBPermission(kbId.value) || kbInfo.value?.my_permission || '');
+const isDocumentRestricted = computed(() => Boolean(kbInfo.value?.document_access_restricted));
+const effectiveKBPermission = computed(() => isDocumentRestricted.value
+  ? kbInfo.value?.my_permission || ''
+  : orgStore.getKBPermission(kbId.value) || kbInfo.value?.my_permission || '');
 
 // Can edit: when accessed via an organization share, ONLY the share grant
 // counts — even if the current user happens to be the original creator of
@@ -330,6 +336,7 @@ const effectiveKBPermission = computed(() => orgStore.getKBPermission(kbId.value
 // in a tenant does not by itself grant edit on someone else's KB.
 const canEdit = computed(() => {
   const permission = effectiveKBPermission.value;
+  if (isDocumentRestricted.value) return permissionCanManageKB(permission);
   if (permission) return permissionCanEditKB(permission);
   if (isViaShare.value) return orgStore.canEditKB(kbId.value, false);
   if (isOwner.value) return true;
@@ -338,6 +345,7 @@ const canEdit = computed(() => {
 });
 
 const canEditDocuments = computed(() => {
+  if (isDocumentRestricted.value) return permissionCanEditKB(effectiveKBPermission.value);
   if (canEdit.value) return true;
   const kb = kbInfo.value;
   const activeTenant = Number(authStore.currentTenantId || 0);
@@ -350,6 +358,7 @@ const canEditDocuments = computed(() => {
 // even being the creator viewed via share) never grant delete/settings.
 const canManage = computed(() => {
   const permission = effectiveKBPermission.value;
+  if (isDocumentRestricted.value) return permissionCanManageKB(permission);
   if (permission) return permissionCanManageKB(permission);
   if (isViaShare.value) return orgStore.canManageKB(kbId.value, false);
   if (isOwner.value) return true;
@@ -360,26 +369,15 @@ const canManage = computed(() => {
 // The activity feed exposes owner-side actor and configuration summaries.
 // It lives in KB settings (KnowledgeBaseEditorModal) for Owner/Admin in the home tenant.
 
-// Can mutate knowledge (move / batch-delete): the backend gate for these
-// two endpoints is g.Contributor(), so the caller MUST be Contributor+
-// in their tenant on top of having KB edit permission. Without the extra
-// role check, an org-share-editor whose tenant role is Viewer would see
-// the "Move" / "Batch manage" entries and 403 on click. For shared KBs
-// the local tenant role is irrelevant — canEdit already encodes the share
-// grant, so trust it.
+// Moving or deleting documents keeps the existing admin requirement.
 const canMutateKnowledge = computed(() => {
-  return canDownloadKnowledge.value;
-});
-
-// Downloading returns the original source file, which is intentionally more
-// restrictive than viewing parsed content or using the preview tab. A tenant
-// Viewer can never download; for cross-tenant KBs the effective share
-// permission must additionally be Editor or Admin.
-const canDownloadKnowledge = computed(() => {
   if (!authStore.hasRole('admin')) return false;
   const permission = effectiveKBPermission.value;
   return permission ? permissionCanManageKB(permission) : !isViaShare.value;
 });
+
+const canDownloadKnowledge = computed(() => canMutateKnowledge.value ||
+  (isDocumentRestricted.value && kbInfo.value?.my_can_download_original === true));
 
 const knowledgeList = ref<Array<{ id: string; name: string; type?: string }>>([]);
 let { cardList, total, moreIndex, details, getKnowled, onVisibleChange: _onVisibleChange, getCardDetails, getfDetails } = useKnowledgeBase(kbId.value)
@@ -2520,6 +2518,17 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                   <t-icon name="setting" size="16px" />
                 </button>
               </t-tooltip>
+              <t-tooltip v-if="kbInfo?.type === 'document' && authStore.hasRole('admin') &&
+                Number(kbInfo.tenant_id) === Number(authStore.currentTenantId)"
+                :content="documentAccessLabel" placement="top">
+                <button type="button" class="kb-settings-button" :aria-label="documentAccessLabel"
+                  aria-haspopup="dialog" @click="documentAccessSettings = true">
+                  <t-icon name="secured" size="16px" aria-hidden="true" />
+                </button>
+              </t-tooltip>
+              <DocumentAccessSettings v-if="documentAccessSettings && kbId" :key="kbId"
+                :tenant-id="Number(authStore.currentTenantId)" :kb-id="kbId" :kb-name="kbInfo?.name" :share-count="kbInfo?.share_count"
+                @close="documentAccessSettings = false" @saved="loadKnowledgeBaseInfo(kbId, true)" />
             </div>
           </div>
           <p v-if="kbInfo?.description" class="document-subtitle">{{ kbInfo.description }}</p>
@@ -2547,7 +2556,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       </div>
 
       <!-- Image Gallery (4th tab) -->
-      <ImageGallery v-if="activeKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" :can-edit="canEdit" :can-download="canDownloadKnowledge" @open-source-doc="openSourceDoc" />
+      <ImageGallery v-if="activeKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" :can-edit="canEdit" :can-download="canMutateKnowledge" @open-source-doc="openSourceDoc" />
 
       <!-- wiki/graph tabs only exist on wiki KBs; a stale tab (?tab= or one
            carried over from a previous KB) falls back to documents. -->
@@ -2843,7 +2852,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
   </template>
   <template v-else>
     <div class="faq-manager-wrapper">
-      <FAQEntryManager v-if="kbId" :kb-id="kbId" :can-export="canDownloadKnowledge" />
+      <FAQEntryManager v-if="kbId" :kb-id="kbId" :can-export="canMutateKnowledge" />
     </div>
   </template>
 
@@ -2852,7 +2861,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :kb-id="uiStore.currentKBId || undefined" :initial-type="uiStore.kbEditorType"
     @update:visible="(val) => val ? null : uiStore.closeKBEditor()" @success="handleKBEditorSuccess" />
 
-  <ContextualGuide tour="kbDetail" :when="showKbDetailContextualGuide" />
+  <ContextualGuide tour="kbDetail" :when="showKbDetailContextualGuide && !documentAccessSettings" />
 
   <!-- 批量打标签弹窗 -->
   <BatchTagDialog @tags-changed="onTagCatalogChanged" :visible="batchTagDialogVisible"

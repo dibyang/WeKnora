@@ -12,8 +12,10 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"go.uber.org/dig"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
@@ -32,6 +34,7 @@ type RouterParams struct {
 	dig.In
 
 	Config                       *config.Config
+	DB                           *gorm.DB `optional:"true"`
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -195,6 +198,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// endpoint, so it must precede the global Auth middleware.
 	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService)
 
+	documentAccess := access.NewDocumentAccessStore(params.DB)
+	if documentAccess != nil {
+		r.Use(func(c *gin.Context) {
+			c.Request = c.Request.WithContext(access.WithDocumentAccess(c.Request.Context(), documentAccess))
+			c.Next()
+		})
+	}
+
 	// Short-lived capability URLs for IM and other clients that cannot attach
 	// WeKnora authentication headers.
 	serveResourceGrants(r, params.ResourceCatalog, params.TenantService, params.FileService, params.StorageBackendResolver)
@@ -263,6 +274,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
+		registerDocumentAccessRoutes(v1, documentAccess)
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)

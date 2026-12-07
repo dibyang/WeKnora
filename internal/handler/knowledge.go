@@ -2245,6 +2245,15 @@ func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
 	if allowedKBSet != nil {
 		knowledges = filterKnowledgesByKBAllowSet(knowledges, allowedKBSet)
 	}
+	if access.DocumentStore(ctx) != nil {
+		visible := make([]*types.Knowledge, 0, len(knowledges))
+		for _, item := range knowledges {
+			if item != nil && access.DocumentVisible(ctx, item.KnowledgeBaseID, item.TenantID) {
+				visible = append(visible, item)
+			}
+		}
+		knowledges = visible
+	}
 
 	h.attachLastActivity(ctx, knowledges)
 

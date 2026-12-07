@@ -326,6 +326,8 @@ type KnowledgeBaseView struct {
 	// MyPermission is the caller's role on a knowledge base shared from
 	// another workspace; GET /knowledge-bases/{id} sets it.
 	MyPermission string `json:"my_permission,omitempty" enums:"admin,editor,viewer" extensions:"x-agent"`
+	// MyCanDownloadOriginal reports the caller's original-file access in a restricted library.
+	MyCanDownloadOriginal bool `json:"my_can_download_original,omitempty"`
 }
 
 // HybridSearchResponse is the hybrid-search body. meta is set only when the
@@ -594,7 +596,14 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	storeView := h.resolveKBStoreView(c.Request.Context(), kb, tenantID)
 	var extras map[string]interface{}
-	if kb.TenantID != tenantID && permission != "" {
+	if grant, found := middleware.KBAccessFromContext(c); found && grant.DocumentRestricted {
+		original, restricted, err := access.DocumentPermission(c.Request.Context(), grant.Caller, kb.ID, kb.TenantID, access.GetOriginalDocument)
+		extras = map[string]interface{}{
+			"my_permission":              permission,
+			"document_access_restricted": true,
+			"my_can_download_original":   err == nil && restricted && original.IsValid(),
+		}
+	} else if kb.TenantID != tenantID && permission != "" {
 		// Include my_permission in data so frontend can show role (e.g. "只读") instead of "--" for agent-visible KBs
 		extras = map[string]interface{}{"my_permission": permission}
 	}
@@ -641,6 +650,7 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 		}
 		kbs = filterKnowledgeBasesForSharedAgent(kbs, agent)
 		kbs = filterKnowledgeBasesForAPIKeyScope(ctx, kbs)
+		kbs = filterDocumentAccessLibraries(ctx, kbs)
 
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
@@ -683,6 +693,7 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 		kbs = filtered
 	}
 	kbs = filterKnowledgeBasesForAPIKeyScope(ctx, kbs)
+	kbs = filterDocumentAccessLibraries(ctx, kbs)
 
 	// Get share counts for all knowledge bases
 	if len(kbs) > 0 && h.kbShareService != nil {
@@ -713,6 +724,19 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 		"success": true,
 		"data":    h.buildKBListResponse(ctx, kbs, callerTenantID),
 	})
+}
+
+func filterDocumentAccessLibraries(ctx context.Context, kbs []*types.KnowledgeBase) []*types.KnowledgeBase {
+	if access.DocumentStore(ctx) == nil {
+		return kbs
+	}
+	visible := make([]*types.KnowledgeBase, 0, len(kbs))
+	for _, kb := range kbs {
+		if kb != nil && access.DocumentVisible(ctx, kb.ID, kb.TenantID) {
+			visible = append(visible, kb)
+		}
+	}
+	return visible
 }
 
 func filterKnowledgeBasesForAPIKeyScope(ctx context.Context, kbs []*types.KnowledgeBase) []*types.KnowledgeBase {

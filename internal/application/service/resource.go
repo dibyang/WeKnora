@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -21,9 +22,10 @@ import (
 const defaultResourceGrantTTL = 2 * time.Hour
 
 type resourceCatalog struct {
-	repo          interfaces.ResourceRepository
-	storage       interfaces.StorageBackendRepository
-	globalStorage *types.StorageBackend
+	repo           interfaces.ResourceRepository
+	storage        interfaces.StorageBackendRepository
+	globalStorage  *types.StorageBackend
+	documentAccess *access.DocumentAccessStore
 }
 
 // NewResourceCatalog creates the stable resource-reference domain service.
@@ -318,6 +320,9 @@ func (s *resourceCatalog) CreateAccessGrant(ctx context.Context, reference strin
 	if err != nil {
 		return "", err
 	}
+	if err := s.CheckDocumentFileLink(ctx, reference, resource.PhysicalPath); err != nil {
+		return "", err
+	}
 	if ttl <= 0 {
 		ttl = defaultResourceGrantTTL
 	}
@@ -356,6 +361,20 @@ func (s *resourceCatalog) CreateAccessGrant(ctx context.Context, reference strin
 		}
 	}
 	return "", fmt.Errorf("failed to allocate unique resource access token")
+}
+
+func (s *resourceCatalog) CheckDocumentFileLink(ctx context.Context, reference, physical string) error {
+	if s.documentAccess == nil {
+		return nil
+	}
+	blocked, err := s.documentAccess.FileRequiresDocumentAccess(ctx, reference, physical)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return access.ErrForbidden
+	}
+	return nil
 }
 
 // reuseOrCreateDerivedGrant returns the token of a live grant for resourceID,

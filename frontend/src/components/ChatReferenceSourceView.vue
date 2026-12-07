@@ -19,7 +19,7 @@
         <template #icon><t-icon name="location" /></template>
       </t-button>
       <a
-        v-if="documentHref"
+        v-if="documentHref && mode !== 'denied'"
         class="reference-source__open"
         :href="documentHref"
         target="_blank"
@@ -34,6 +34,9 @@
     <div v-if="mode === 'loading'" class="reference-source__placeholder">
       <t-loading size="small" />
     </div>
+    <p v-else-if="mode === 'denied'" class="reference-source__placeholder" role="status">
+      {{ t('mentionBrowser.forbidden') }}
+    </p>
 
     <DocumentPreview
       v-else-if="mode === 'file'"
@@ -107,9 +110,14 @@ const authStore = useAuthStore()
 // Provenance of the cited document: multi-KB (and cross-tenant shared) answers
 // need the source knowledge base visible, not only the document title.
 const kbName = ref('')
-const sourceKB = ref<{ tenant_id?: number | string; my_permission?: string } | null>(null)
+const sourceKB = ref<{
+  tenant_id?: number | string
+  my_permission?: string
+  document_access_restricted?: boolean
+  my_can_download_original?: boolean
+} | null>(null)
 
-type Mode = 'loading' | 'file' | 'web' | 'parsed' | 'none'
+type Mode = 'loading' | 'file' | 'web' | 'parsed' | 'denied' | 'none'
 type Status = 'idle' | 'locating' | 'found' | 'page' | 'block' | 'ambiguous' | 'stale' | 'missing' | 'partial'
 
 const mode = ref<Mode>('loading')
@@ -179,7 +187,7 @@ function isWebUrl(value: string) {
   return /^https?:\/\//i.test(value || '')
 }
 
-async function loadMeta(version: number) {
+async function loadMeta(version: number): Promise<boolean> {
   meta.fileName = props.target.fileName || ''
   meta.fileType = ''
   meta.knowledgeSource = props.target.knowledgeSource || ''
@@ -191,7 +199,7 @@ async function loadMeta(version: number) {
   let kbId = props.target.knowledgeBaseId || ''
   try {
     const res: any = await getKnowledgeDetails(props.target.knowledgeId)
-    if (version !== loadVersion) return
+    if (version !== loadVersion || !res?.data) return false
     const data = res?.data || {}
     sourceHash.value = data.file_hash || ''
     meta.fileName = meta.fileName || data.file_name || ''
@@ -201,7 +209,7 @@ async function loadMeta(version: number) {
     meta.title = meta.title || data.title || ''
     kbId = kbId || data.knowledge_base_id || ''
   } catch {
-    // Without details the file name from the reference decides below.
+    return false
   }
   if (kbId && version === loadVersion) {
     const kb = await chatResources.fetchKnowledgeBaseById(kbId, true).catch(() => null)
@@ -210,9 +218,10 @@ async function loadMeta(version: number) {
       kbName.value = kb?.name || ''
     }
   }
+  return true
 }
 
-async function loadChunk(version: number) {
+async function loadChunk(version: number): Promise<boolean> {
   locators.value = parseSourceLocators(props.target.locators)
   chunkContent.value = props.target.content || ''
   edited.value = false
@@ -220,21 +229,22 @@ async function loadChunk(version: number) {
   imageDigest.value = undefined
   chunkType.value = props.target.chunkType || ''
   // Document-only cards have no passage to look up or highlight.
-  if (!props.target.chunkId) return
+  if (!props.target.chunkId) return true
 
   let loadedCurrent = false
   // Old conversations and agent tool results carry no locators; the chunk
   // itself has them (and its own, unexpanded text for matching).
   try {
     const res: any = await getChunkByIdOnly(props.target.chunkId)
-    if (version !== loadVersion) return
+    if (version !== loadVersion) return false
     // The current chunk overrides snapshots embedded in historical answers.
     // In particular, an edit must invalidate even previously cached locators.
     const current = res?.data
     if (!current || current.knowledge_id !== props.target.knowledgeId) {
       edited.value = true
       locators.value = []
-      return
+      chunkContent.value = ''
+      return true
     }
     loadedCurrent = true
     locators.value = parseSourceLocators(current.source_locators)
@@ -255,7 +265,7 @@ async function loadChunk(version: number) {
               const response = await fetch(request.url, { headers: request.headers, credentials: 'include' })
               if (response.ok) {
                 const hash = await sourceImageDigest(await response.arrayBuffer())
-                if (version !== loadVersion) return
+                if (version !== loadVersion) return false
                 imageDigest.value = hash
               }
             } catch { /* Existing structural locators may still locate the image. */ }
@@ -269,7 +279,7 @@ async function loadChunk(version: number) {
     if (!edited.value && chunk?.chunk_type === 'text' && chunk.parent_chunk_id &&
         !quotedSourceExcerpt(chunkContent.value, props.target.anchorText || '')) {
       const parent: any = await getChunkByIdOnly(chunk.parent_chunk_id)
-      if (version !== loadVersion) return
+      if (version !== loadVersion) return false
       const p = parent?.data
       if (p?.knowledge_id === props.target.knowledgeId && p.chunk_type === 'parent_text' && !p.content_revision &&
           quotedSourceExcerpt(p.content || '', props.target.anchorText || '')) {
@@ -282,7 +292,7 @@ async function loadChunk(version: number) {
     }
     if (!edited.value && chunk?.chunk_type?.startsWith('image_') && chunk.parent_chunk_id) {
       const parent: any = await getChunkByIdOnly(chunk.parent_chunk_id)
-      if (version !== loadVersion) return
+      if (version !== loadVersion) return false
       if (parent?.data?.knowledge_id === props.target.knowledgeId && !parent.data.content_revision) {
         let info = chunk.image_info
         try { if (typeof info === 'string') info = JSON.parse(info) } catch { info = [] }
@@ -291,9 +301,9 @@ async function loadChunk(version: number) {
       }
     }
   } catch {
-    if (version !== loadVersion) return
-    if (!loadedCurrent) chunkContent.value = props.target.content || ''
+    return version === loadVersion && loadedCurrent
   }
+  return true
 }
 
 function resolveMode(): Mode {
@@ -301,8 +311,8 @@ function resolveMode(): Mode {
   if (type === 'faq' || props.target.chunkType === 'faq') return 'none'
   const kb = sourceKB.value
   const sameSpace = Boolean(kb?.tenant_id && String(kb.tenant_id) === String(authStore.currentTenantId))
-  const fileAccess = authStore.hasRole('admin') && (kb?.my_permission
-    ? kb.my_permission === 'admin' : sameSpace)
+  const fileAccess = (kb?.document_access_restricted && kb.my_can_download_original === true) ||
+    (authStore.hasRole('admin') && (kb?.my_permission ? kb.my_permission === 'admin' : sameSpace))
   if (!fileAccess) return parsedMode()
   if (isManual.value) return 'file'
   if (meta.fileName && isKnownPreviewableFile(meta.fileName, meta.fileType)) return 'file'
@@ -314,9 +324,25 @@ function parsedMode(): Mode {
   return chunkContent.value.trim() ? 'parsed' : 'none'
 }
 
-function onPreviewForbidden() {
+function denySource() {
+  chunkContent.value = ''
+  locators.value = []
+  locate.value = null
+  mode.value = 'denied'
+}
+
+async function onPreviewForbidden() {
+  if (mode.value !== 'file') return
+  const version = ++loadVersion
   status.value = 'idle'
   locate.value = null
+  mode.value = 'loading'
+  const [canViewDocument, canViewChunk] = await Promise.all([loadMeta(version), loadChunk(version)])
+  if (version !== loadVersion) return
+  if (!canViewDocument || !canViewChunk) {
+    denySource()
+    return
+  }
   mode.value = parsedMode()
   if (mode.value === 'none') emit('unavailable')
 }
@@ -338,10 +364,14 @@ async function load() {
   // Another citation in the open file: keep the preview mounted and only
   // move the highlight, instead of downloading and rendering the file again.
   const tenantId = String(authStore.currentTenantId)
-  const sameFile = mode.value === 'file' && shownKnowledgeId === props.target.knowledgeId && shownTenantId === tenantId
+  const sameFile = mode.value === 'file' && !!props.target.chunkId && shownKnowledgeId === props.target.knowledgeId && shownTenantId === tenantId
   if (!sameFile) mode.value = 'loading'
-  await Promise.all([sameFile ? Promise.resolve() : loadMeta(version), loadChunk(version)])
+  const [canViewDocument, canViewChunk] = await Promise.all([sameFile ? Promise.resolve(true) : loadMeta(version), loadChunk(version)])
   if (version !== loadVersion) return
+  if (!canViewDocument || !canViewChunk) {
+    denySource()
+    return
+  }
   shownKnowledgeId = props.target.knowledgeId
   shownTenantId = tenantId
   const next = resolveMode()
@@ -381,8 +411,14 @@ function openWebSource() {
 }
 
 watch(
-  () => [props.target.chunkId, props.target.knowledgeId, props.target.anchorText, authStore.currentTenantId],
-  () => void load(),
+  () => [props.active, props.target.chunkId, props.target.knowledgeId, props.target.anchorText, authStore.currentTenantId],
+  () => {
+    if (props.active) void load()
+    else {
+      ++loadVersion
+      mode.value = 'loading'
+    }
+  },
   { immediate: true },
 )
 </script>

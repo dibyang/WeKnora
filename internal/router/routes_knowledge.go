@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/handler"
 )
 
@@ -37,9 +38,9 @@ func RegisterChunkRoutes(r *gin.RouterGroup, handler *handler.ChunkHandler, g *r
 		chunkRead.GET("/by-id/:id", g.Viewer(), g.KBAccessReadFromChunkIDParam("id"), handler.GetChunkByIDOnly)
 		chunkRead.GET("/:knowledge_id/:id/revisions", g.Viewer(), g.KBAccessReadFromKnowledgeIDParam("knowledge_id"), handler.ListChunkRevisions)
 		// 删除分块 — KB owner OR Admin+，且对父 KB 有 write 权限
-		chunks.DELETE("/:knowledge_id/:id", g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), handler.DeleteChunk)
+		chunks.DELETE("/:knowledge_id/:id", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), handler.DeleteChunk)
 		// 删除知识下的所有分块 — KB owner OR Admin+，且对父 KB 有 write 权限
-		chunks.DELETE("/:knowledge_id", g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), handler.DeleteChunksByKnowledgeID)
+		chunks.DELETE("/:knowledge_id", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), handler.DeleteChunksByKnowledgeID)
 		// 更新分块信息 — KB owner OR Admin+，且对父 KB 有 write 权限
 		chunks.PUT("/:knowledge_id/:id", g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), departmentDocumentWrite(g.OwnedChunkKBOrAdmin()), handler.UpdateChunk)
 		chunks.POST("/:knowledge_id/:id/revert", g.KBAccessWriteFromKnowledgeIDParam("knowledge_id"), departmentDocumentWrite(g.OwnedChunkKBOrAdmin()), handler.RevertChunk)
@@ -48,7 +49,7 @@ func RegisterChunkRoutes(r *gin.RouterGroup, handler *handler.ChunkHandler, g *r
 		// kb -> creator_id) 还没接通，被临时降级成 Contributor，导致一个
 		// 「能编辑所有 chunk 的同样规则在这条路由上反而更宽松」的不一致。
 		// 现在通过 KBCreatorLookupFromChunkIDParam 把那一跳补上，统一矩阵。
-		chunks.DELETE("/by-id/:id/questions", g.Admin(), g.KBAccessWriteFromChunkIDParam("id"), handler.DeleteGeneratedQuestion)
+		chunks.DELETE("/by-id/:id/questions", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWriteFromChunkIDParam("id"), handler.DeleteGeneratedQuestion)
 		chunks.PUT("/by-id/:id/questions", g.KBAccessWriteFromChunkIDParam("id"), departmentDocumentWrite(g.OwnedChunkKBOrAdminFromChunkID()), handler.UpsertGeneratedQuestion)
 		chunks.POST("/by-id/:id/questions/regenerate", g.KBAccessWriteFromChunkIDParam("id"), departmentDocumentWrite(g.OwnedChunkKBOrAdminFromChunkID()), handler.RegenerateGeneratedQuestions)
 	}
@@ -74,12 +75,12 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 		kb.POST("/url", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.CreateKnowledgeFromURL)
 		kb.POST("/manual", g.KBAccessWrite("id"), departmentDocumentWrite(g.OwnedKBOrAdmin()), handler.CreateManualKnowledge)
 		kbRead.GET("", g.Viewer(), g.KBAccessRead("id"), handler.ListKnowledge)
-		kbRead.POST("/batch-download", g.Admin(), g.KBAccessWrite("id"), requireKnowledgeOriginalAccess, handler.BatchDownloadKnowledge)
+		kbRead.POST("/batch-download", documentAction(access.GetOriginalDocument), g.Viewer(), g.KBAccessWrite("id"), requireKnowledgeOriginalAccess, handler.BatchDownloadKnowledge)
 		kbRead.GET("/folders", g.Viewer(), g.KBAccessRead("id"), handler.ListKnowledgeFolders)
-		kb.PUT("/folders", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.RenameKnowledgeFolder)
+		kb.PUT("/folders", documentAction(access.ManageDocuments), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.RenameKnowledgeFolder)
 		// Clearing all contents under a KB is a destructive op; gate
 		// behind Admin instead of Contributor.
-		kb.With(apiKeyFullAccess()).DELETE("", g.Admin(), g.KBAccessWrite("id"), handler.ClearKnowledgeBaseContents)
+		kb.With(apiKeyFullAccess()).DELETE("", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWrite("id"), handler.ClearKnowledgeBaseContents)
 	}
 
 	// Image gallery: list every image asset of a KB (read-only, Viewer+).
@@ -106,7 +107,7 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 	// may call it; JWT callers need Contributor+ with KB write access, and
 	// the handler re-validates ownership before enqueueing.
 	kbRebuild := g.apiKeyGroup(r.Group("/knowledge-bases/:id"), apiKeyIngest(apiKeyFullAccess()))
-	kbRebuild.POST("/rebuild-index", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.RebuildKnowledgeBaseIndex)
+	kbRebuild.POST("/rebuild-index", documentAction(access.ManageDocuments), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.RebuildKnowledgeBaseIndex)
 
 	// 知识路由组（URL :id is a knowledge id; the guard walks it to the parent KB）
 	kgrp := r.Group("/knowledge")
@@ -130,15 +131,15 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 		kRead.GET("/:id", g.Viewer(), g.KBAccessReadFromKnowledgeIDParam("id"), handler.GetKnowledge)
 		kRead.GET("/:id/stages", g.Viewer(), g.KBAccessReadFromKnowledgeIDParam("id"), handler.GetKnowledgeSpans)
 		kRead.GET("/:id/spans", g.Viewer(), g.KBAccessReadFromKnowledgeIDParam("id"), handler.GetKnowledgeSpans)
-		k.DELETE("/:id", g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.DeleteKnowledge)
+		k.DELETE("/:id", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.DeleteKnowledge)
 		k.PUT("/:id", g.KBAccessWriteFromKnowledgeIDParam("id"), departmentDocumentWrite(g.OwnedKnowledgeKBOrAdmin()), handler.UpdateKnowledge)
 		k.POST("/:id/regenerate-summary", g.KBAccessWriteFromKnowledgeIDParam("id"), departmentDocumentWrite(g.OwnedKnowledgeKBOrAdmin()), handler.RegenerateKnowledgeSummary)
 		k.PUT("/manual/:id", g.KBAccessWriteFromKnowledgeIDParam("id"), departmentDocumentWrite(g.OwnedKnowledgeKBOrAdmin()), handler.UpdateManualKnowledge)
-		k.POST("/:id/reparse", g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.ReparseKnowledge)
-		k.POST("/:id/cancel-parse", g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.CancelKnowledgeParse)
+		k.POST("/:id/reparse", documentAction(access.ManageDocuments), g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.ReparseKnowledge)
+		k.POST("/:id/cancel-parse", documentAction(access.ManageDocuments), g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.CancelKnowledgeParse)
 		// Both routes transfer the original bytes. Parsed content uses chunk reads.
-		kRead.GET("/:id/download", g.Admin(), g.KBAccessWriteFromKnowledgeIDParam("id"), requireKnowledgeOriginalAccess, handler.DownloadKnowledgeFile)
-		kRead.GET("/:id/preview", g.Admin(), g.KBAccessReadFromKnowledgeIDParam("id"), requireKnowledgeOriginalAccess, handler.PreviewKnowledgeFile)
+		kRead.GET("/:id/download", documentAction(access.GetOriginalDocument), g.Viewer(), g.KBAccessWriteFromKnowledgeIDParam("id"), requireKnowledgeOriginalAccess, handler.DownloadKnowledgeFile)
+		kRead.GET("/:id/preview", documentAction(access.GetOriginalDocument), g.Viewer(), g.KBAccessReadFromKnowledgeIDParam("id"), requireKnowledgeOriginalAccess, handler.PreviewKnowledgeFile)
 		k.PUT("/image/:id/:chunk_id", g.OwnedKnowledgeKBOrAdmin(), g.KBAccessWriteFromKnowledgeIDParam("id"), handler.UpdateImageInfo)
 		kRead.GET("/search", g.Viewer(), handler.SearchKnowledge)
 		kRead.GET("/move/progress/:task_id", g.Viewer(), handler.GetKnowledgeMoveProgress)
@@ -148,10 +149,10 @@ func RegisterKnowledgeRoutes(r *gin.RouterGroup, handler *handler.KnowledgeHandl
 		// or knowledge id outside the key's allow-list, so a scoped ingest key
 		// can only touch KBs it is already permitted to write.
 		k.PUT("/tags", g.Contributor(), handler.UpdateKnowledgeTagBatch)
-		k.POST("/batch-reparse", g.Contributor(), handler.BatchReparseKnowledge)
-		k.POST("/batch-delete", g.Admin(), handler.BatchDeleteKnowledge)
+		k.POST("/batch-reparse", documentAction(access.ManageDocuments), g.Contributor(), handler.BatchReparseKnowledge)
+		k.POST("/batch-delete", documentAction(access.ManageDocuments), g.Admin(), handler.BatchDeleteKnowledge)
 		k.POST("/folder", g.Contributor(), handler.MoveKnowledgeToFolder)
-		k.POST("/move", g.Contributor(), handler.MoveKnowledge)
+		k.POST("/move", documentAction(access.ManageDocuments), g.Contributor(), handler.MoveKnowledge)
 	}
 }
 
@@ -235,12 +236,12 @@ func RegisterKnowledgeBaseRoutes(r *gin.RouterGroup, handler *handler.KnowledgeB
 		// handler 内再按 permission/所有者租户做最终判定 —— 尤其 DeleteKnowledgeBase
 		// 以调用者「自身」租户(c.Keys，未被 KBAccess 改写)校验 kb.TenantID，
 		// 把删除锁死为「所有者租户 + Admin」，共享 editor 无法删除源 KB。
-		kbManagement.PUT("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.UpdateKnowledgeBase)
-		kbManagement.PATCH("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.PatchKnowledgeBase)
+		kbManagement.PUT("/:id", documentAction(access.ManageDocuments), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.UpdateKnowledgeBase)
+		kbManagement.PATCH("/:id", documentAction(access.ManageDocuments), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.PatchKnowledgeBase)
 		// 立即重新生成知识库 AI 描述 — 与更新知识库同档鉴权；同步执行一次小模型调用。
-		kbManagement.POST("/:id/profile/generate", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+		kbManagement.POST("/:id/profile/generate", documentAction(access.ManageDocuments), g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
 			handler.GenerateKnowledgeBaseProfile)
-		kbManagement.DELETE("/:id", g.Admin(), g.KBAccessWrite("id"), handler.DeleteKnowledgeBase)
+		kbManagement.DELETE("/:id", documentAction(access.ManageDocuments), g.Admin(), g.KBAccessWrite("id"), handler.DeleteKnowledgeBase)
 		// 置顶/取消置顶知识库 — 创建者本人 OR Admin+ 且对 KB 有 write 权限
 		// Pin state is now per-(user, kb) (migration 000050). Anyone with
 		// at least Viewer-level read access to the KB — including users
@@ -258,7 +259,7 @@ func RegisterKnowledgeBaseRoutes(r *gin.RouterGroup, handler *handler.KnowledgeB
 		// 的 KBAccessRead，故源/目标 KB 的租户归属与 allow-list 校验在 handler 内完成
 		// （requireTenantAPIKeyKnowledgeBases 会把 source_id/target_id 兜进 allow-list）。
 		// 副本归调用者所有，不需要原 KB 的所有权。
-		kbManagement.POST("/copy", g.Contributor(), handler.CopyKnowledgeBase)
+		kbManagement.POST("/copy", documentAction(access.ManageDocuments), g.Contributor(), handler.CopyKnowledgeBase)
 		// 创建知识库副本 — 产出新 KB，与 create 同档：JWT Contributor+，API key 需 manage_kbs 或 full-access；
 		// 且对源 KB 有 read 权限（KBAccessRead 会对限定 key 兜住源 KB）。只创建新的 KB 设置记录，不复制内容/索引/分享。
 		kbManagement.POST("/:id/duplicate", g.Contributor(), g.KBAccessRead("id"), handler.DuplicateKnowledgeBase)

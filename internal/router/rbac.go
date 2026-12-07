@@ -612,6 +612,10 @@ func (g *rbacGuards) KBAccessWriteFromKnowledgeIDParam(param string) gin.Handler
 func departmentDocumentWrite(fallback gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		grant, ok := middleware.KBAccessFromContext(c)
+		if ok && grant.DocumentRestricted && grant.Permission.HasPermission(types.OrgRoleEditor) {
+			c.Next()
+			return
+		}
 		if ok && grant.KnowledgeBase != nil && grant.Caller.UserID != "" &&
 			grant.Caller.TenantID != 0 && grant.Caller.TenantID == grant.KnowledgeBase.TenantID &&
 			grant.Caller.Role == types.TenantRoleContributor &&
@@ -631,8 +635,8 @@ func requireKnowledgeOriginalAccess(c *gin.Context) {
 		return
 	}
 	grant, ok := middleware.KBAccessFromContext(c)
-	if ok && grant.Caller.Role.HasPermission(types.TenantRoleAdmin) &&
-		grant.Permission.HasPermission(types.OrgRoleAdmin) {
+	if ok && (grant.AllowsRestrictedOriginal() ||
+		(grant.Caller.Role.HasPermission(types.TenantRoleAdmin) && grant.Permission.HasPermission(types.OrgRoleAdmin))) {
 		c.Next()
 		return
 	}

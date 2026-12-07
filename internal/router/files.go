@@ -186,6 +186,15 @@ func newFileServeHandler(
 		if !ok {
 			return
 		}
+		if !allowUnscopedDocumentFile(c, filePath) {
+			return
+		}
+		if policy, ok := resourceCatalog.(interface {
+			CheckDocumentFileLink(context.Context, string, string) error
+		}); ok && policy.CheckDocumentFileLink(c.Request.Context(), filePath, filePath) != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		if !allowParsedContentFile(c, filePath, tenant.ID) {
 			return
 		}
@@ -275,6 +284,9 @@ func serveResourceGrants(
 		resource, err := resourceCatalog.ResolveAccessGrant(ctx, c.Param("token"))
 		if err != nil || resource == nil {
 			c.Status(http.StatusNotFound)
+			return
+		}
+		if !allowUnscopedDocumentFile(c, resource.PhysicalPath) {
 			return
 		}
 		tenant, err := tenantService.GetTenantByID(ctx, resource.TenantID)
@@ -419,12 +431,26 @@ func newMessageScopedFileServeHandler(
 	}
 }
 
+func allowUnscopedDocumentFile(c *gin.Context, path string) bool {
+	ctx := c.Request.Context()
+	store := access.DocumentStore(ctx)
+	if store == nil {
+		return true
+	}
+	blocked, err := store.FileRequiresDocumentAccess(ctx, path, path)
+	if err != nil || blocked {
+		c.Status(http.StatusNotFound)
+		return false
+	}
+	return true
+}
+
 // Storage consumes the authorized locator; it never infers permissions from
 // a context tenant or attempts a different resource after an authorization error.
 func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfaces.TenantService,
 	global interfaces.FileService, resolver interfaces.StorageBackendResolver, tag string,
 ) {
-	if !allowParsedContentFile(c, file.Path, file.OwnerTenantID) {
+	if !file.AllowsRestrictedOriginal() && !allowParsedContentFile(c, file.Path, file.OwnerTenantID) {
 		return
 	}
 	ctx := types.WithExecutionTenant(c.Request.Context(), file.OwnerTenantID)
@@ -603,6 +629,9 @@ func presignedFileHandler(tenantService interfaces.TenantService, absDir string,
 			c.JSON(http.StatusForbidden, gin.H{"error": "invalid or expired signature"})
 			return
 		}
+		if !allowUnscopedDocumentFile(c, filePath) {
+			return
+		}
 
 		tenant, err := tenantService.GetTenantByID(ctx, tenantID)
 		if err != nil {
@@ -681,8 +710,11 @@ func servePresignedPreview(
 
 			// Sign the original reference so a resource keeps its /r/ grant
 			// form; the resolved physical path is only used for the check.
-			_, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
+			physicalPath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 			if !ok {
+				return
+			}
+			if !allowUnscopedDocumentFile(c, physicalPath) {
 				return
 			}
 			if !resourceResolved {

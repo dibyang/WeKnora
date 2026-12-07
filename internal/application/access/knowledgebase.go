@@ -29,12 +29,20 @@ type KBRequest struct {
 
 // KBAccess binds a resolved resource permission to its original caller.
 type KBAccess struct {
-	KnowledgeBase     *types.KnowledgeBase
-	Caller            types.Caller
-	EffectiveTenantID uint64
-	Permission        types.OrgMemberRole
+	KnowledgeBase      *types.KnowledgeBase
+	Caller             types.Caller
+	EffectiveTenantID  uint64
+	Permission         types.OrgMemberRole
+	DocumentRestricted bool
 	// A read resolution must not mint a write grant even for the KB owner.
-	operationPermission types.OrgMemberRole
+	operationPermission        types.OrgMemberRole
+	documentOriginalAuthorized bool
+}
+
+// AllowsRestrictedOriginal is valid only for a grant resolved for an
+// original-file operation in a restricted library.
+func (a *KBAccess) AllowsRestrictedOriginal() bool {
+	return a != nil && a.DocumentRestricted && a.documentOriginalAuthorized
 }
 
 // Context scopes resource operations without changing the authenticated caller.
@@ -113,6 +121,23 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 			KnowledgeBase: kb, Caller: request.Caller,
 			EffectiveTenantID: kb.TenantID, Permission: permission, operationPermission: required,
 		}, nil
+	}
+	operation := documentOperation(ctx, required)
+	permission, restricted, err := DocumentPermission(ctx, request.Caller, kb.ID, kb.TenantID, operation)
+	if err != nil {
+		return nil, err
+	}
+	if restricted {
+		if !permission.IsValid() || !permission.HasPermission(required) {
+			if operation == ViewDocument {
+				return nil, ErrNotFound
+			}
+			return nil, ErrForbidden
+		}
+		result, err := grant(permission)
+		result.DocumentRestricted = true
+		result.documentOriginalAuthorized = operation == GetOriginalDocument
+		return result, err
 	}
 	if kb.TenantID == request.Caller.TenantID {
 		return grant(types.OrgRoleAdmin)

@@ -14,10 +14,17 @@ import (
 // FileAccess is a request-local result, produced before storage is opened.
 // Physical locators are not a substitute for KB/message authorization.
 type FileAccess struct {
-	OwnerTenantID    uint64
-	Path             string
-	Filename         string
-	StorageBackendID string
+	OwnerTenantID              uint64
+	Path                       string
+	Filename                   string
+	StorageBackendID           string
+	documentOriginalAuthorized bool
+}
+
+// AllowsRestrictedOriginal applies only to the authorized file locator in a
+// persisted message whose library scope was checked for original-file access.
+func (f FileAccess) AllowsRestrictedOriginal() bool {
+	return f.documentOriginalAuthorized
 }
 
 // FileCatalog resolves logical references to their stored owner and locator.
@@ -211,6 +218,14 @@ func AuthorizeMessageFile(ctx context.Context, message *types.Message, reference
 	if message.Role == "user" && owner != caller.TenantID {
 		return FileAccess{}, ErrForbidden
 	}
+	operation := GetOriginalDocument
+	if secutils.ValidateKBScopedStoragePath(file.Path, owner) == nil {
+		operation = ViewDocument
+	}
+	original, err := authorizeDocumentFile(ctx, reference, file.Path, operation)
+	if err != nil {
+		return FileAccess{}, err
+	}
 	if kbShares.Bindings == nil {
 		kbShares.Bindings, _ = catalog.(interfaces.KBResourceLookup)
 	}
@@ -259,6 +274,7 @@ func AuthorizeMessageFile(ctx context.Context, message *types.Message, reference
 		}
 	}
 	file.OwnerTenantID = owner
+	file.documentOriginalAuthorized = original && owner == caller.TenantID
 	return file, nil
 }
 
@@ -283,6 +299,9 @@ func ResolveMessageArtifact(ctx context.Context, message *types.Message, index i
 	}
 	file, resource, err := resolveFile(ctx, catalog, artifact.URL)
 	if err != nil {
+		return FileAccess{}, err
+	}
+	if _, err := authorizeDocumentFile(ctx, artifact.URL, file.Path, GetOriginalDocument); err != nil {
 		return FileAccess{}, err
 	}
 	if (resource != nil && resource.TenantID == caller.TenantID) ||

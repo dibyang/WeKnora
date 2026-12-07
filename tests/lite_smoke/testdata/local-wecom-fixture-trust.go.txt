@@ -1,0 +1,23 @@
+package main
+
+import (
+	"crypto/x509"
+	"os"
+)
+
+// This file is included only in the isolated WeCom acceptance binary via a Go overlay.
+func init() {
+	path := os.Getenv("WEKNORA_LOCAL_WECom_FIXTURE_CA")
+	if path == "" {
+		return
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	trust := x509.NewCertPool()
+	if !trust.AppendCertsFromPEM(contents) {
+		panic("invalid local fixture certificate")
+	}
+	x509.SetFallbackRoots(trust)
+}

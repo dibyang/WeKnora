@@ -125,10 +125,10 @@
                           <t-icon name="jump" size="14px" />
                         </a>
                       </div>
-                      <p v-if="item.snippet && !expandedKeys.has(item.key)" class="reference-item__snippet">
+                      <p v-if="canReadSnippet(item) && item.snippet && !expandedKeys.has(item.key)" class="reference-item__snippet">
                         {{ formatReferenceSnippet(item.snippet) }}
                       </p>
-                      <div v-if="expandedKeys.has(item.key)" class="reference-item__content">
+                      <div v-if="canReadSnippet(item) && expandedKeys.has(item.key)" class="reference-item__content">
                         {{ formatReferenceSnippet(item.content) }}
                       </div>
                     </div>
@@ -181,7 +181,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { batchQueryKnowledge } from '@/api/knowledge-base/index'
 import { REFERENCES_PANEL_WIDTH, useChatReferencesDrawer } from '@/composables/useChatReferencesDrawer'
+import { useAuthStore } from '@/stores/auth'
 import ArtifactFileIcon from '@/views/chat/components/ArtifactFileIcon.vue'
 import ChatReferenceSourceView from '@/components/ChatReferenceSourceView.vue'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
@@ -200,6 +202,7 @@ const props = defineProps<{
 const { t } = useI18n()
 const router = useRouter()
 const drawer = useChatReferencesDrawer()
+const authStore = useAuthStore()
 
 const listElement = ref<HTMLElement | null>(null)
 const itemElements = new Map<string, HTMLElement>()
@@ -294,6 +297,24 @@ function onSourceUnavailable() {
 
 const sections = computed(() => buildReferenceSections(references.value))
 const totalCount = computed(() => sections.value.reduce((sum, section) => sum + section.items.length, 0))
+const readableDocuments = ref(new Set<string>())
+
+watch([visible, references, sourceTarget, () => authStore.currentTenantId], async (_, __, onCleanup) => {
+  readableDocuments.value = new Set()
+  if (!visible.value || sourceTarget.value || props.embeddedMode) return
+  const ids = new Set(sections.value.flatMap(section => section.items)
+    .filter(item => item.kind === 'document' && item.knowledgeId)
+    .map(item => item.knowledgeId!))
+  if (!ids.size) return
+  let current = true
+  onCleanup(() => { current = false })
+  const query = new URLSearchParams()
+  for (const id of ids) query.append('ids', id)
+  try {
+    const { data } = await batchQueryKnowledge(query.toString())
+    if (current && Array.isArray(data)) readableDocuments.value = new Set(data.map(row => row.id))
+  } catch { /* Keep cited snippets hidden until access is verified. */ }
+}, { immediate: true, flush: 'sync' })
 
 const activeHighlightKey = computed(() =>
   resolveReferenceHighlightKey(references.value, highlight.value),
@@ -341,7 +362,12 @@ function onFaviconError(event: Event) {
   if (img) img.style.display = 'none'
 }
 
+function canReadSnippet(item: ReferenceListItem) {
+  return !!props.embeddedMode || (!!item.knowledgeId && readableDocuments.value.has(item.knowledgeId))
+}
+
 function hasMoreContent(item: ReferenceListItem) {
+  if (!canReadSnippet(item)) return false
   const content = String(item.content || '').trim()
   const snippet = String(item.snippet || '').replace(/…$/, '').trim()
   if (!content) return false

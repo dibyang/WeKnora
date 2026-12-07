@@ -149,13 +149,13 @@ func RegisterChatRoutes(r *gin.RouterGroup, handler *session.Handler, g *rbacGua
 	// needs the explicit chat capability unless it has full tenant access.
 	knowledgeChat := g.apiKeyGroup(r.Group("/knowledge-chat", g.Viewer()), apiKeyChat(apiKeyFullAccess()))
 	{
-		knowledgeChat.POST("/:session_id", handler.KnowledgeQA)
+		knowledgeChat.POST("/:session_id", existingQuestionAccess, handler.KnowledgeQA)
 	}
 
 	// Agent-based chat
 	agentChat := g.apiKeyGroup(r.Group("/agent-chat", g.Viewer()), apiKeyChat(apiKeyFullAccess()))
 	{
-		agentChat.POST("/:session_id", handler.AgentQA)
+		agentChat.POST("/:session_id", existingQuestionAccess, handler.AgentQA)
 	}
 
 	// 新增知识检索接口，不需要session_id

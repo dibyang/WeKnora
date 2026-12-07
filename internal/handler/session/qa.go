@@ -931,7 +931,8 @@ func (h *Handler) setupSSEStream(reqCtx *qaRequestContext, generateTitle bool, m
 // @Security     ApiKeyAuth
 // @Router       /knowledge-search [post]
 func (h *Handler) SearchKnowledge(c *gin.Context) {
-	ctx := logger.CloneContext(c.Request.Context())
+	// This synchronous request needs the live document policy and caller context.
+	ctx := c.Request.Context()
 	logger.Info(ctx, "Start processing knowledge search request")
 
 	// Parse request body

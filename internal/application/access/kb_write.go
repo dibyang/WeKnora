@@ -17,6 +17,13 @@ func RequireKBWrite(ctx context.Context, kb *types.KnowledgeBase) error {
 		!scope.HasCapability(types.APIKeyCapabilityIngest) {
 		return ErrForbidden
 	}
+	role, restricted, err := DocumentPermission(ctx, types.CallerFromContext(ctx), kb.ID, kb.TenantID, EditDocument)
+	if err != nil {
+		return err
+	}
+	if restricted && (!role.IsValid() || !role.HasPermission(types.OrgRoleEditor)) {
+		return ErrForbidden
+	}
 	if !HasKBGrant(ctx, kb.ID, kb.TenantID, types.OrgRoleEditor) {
 		return ErrForbidden
 	}

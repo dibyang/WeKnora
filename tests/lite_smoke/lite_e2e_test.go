@@ -1,7 +1,6 @@
 package lite_smoke_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -395,7 +394,7 @@ func TestLiteEditionEndToEndSmoke(t *testing.T) {
 	}
 }
 
-func startLoopbackOpenAIServer(t *testing.T) *httptest.Server {
+func startLoopbackOpenAIServer(t *testing.T, extraReplies ...func(string) string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 
@@ -483,7 +482,16 @@ func startLoopbackOpenAIServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		flusher, _ := w.(http.Flusher)
-		for _, part := range []string{"Helios-7492 ", "configures WeKnora Lite."} {
+		parts := []string{"Helios-7492 ", "configures WeKnora Lite."}
+		for _, extraReply := range extraReplies {
+			for _, message := range req.Messages {
+				if extra := extraReply(fmt.Sprint(message.Content)); extra != "" {
+					parts = append(parts, extra)
+					break
+				}
+			}
+		}
+		for _, part := range parts {
 			chunk, _ := json.Marshal(map[string]any{
 				"id":      "chatcmpl-smoke",
 				"object":  "chat.completion.chunk",
@@ -705,40 +713,9 @@ func streamKnowledgeQA(
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("knowledge-chat status=%d body=%s", resp.StatusCode, string(body))
-	}
-
-	var answer strings.Builder
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
-			continue
-		}
-		var ev struct {
-			ResponseType string `json:"response_type"`
-			Content      string `json:"content"`
-		}
-		require.NoErrorf(t, json.Unmarshal([]byte(data), &ev), "parse SSE payload: %s", data)
-		if ev.ResponseType == "error" {
-			t.Fatalf("SSE stream returned error event: %s", ev.Content)
-		}
-		if ev.ResponseType == "answer" {
-			answer.WriteString(ev.Content)
-		}
-	}
-	require.NoError(t, scanner.Err())
-	return answer.String()
+	result := readAccessLabAnswer(client, req)
+	require.NoError(t, result.err)
+	return result.answer
 }
 
 func doJSON(

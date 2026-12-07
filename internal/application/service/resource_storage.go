@@ -6,10 +6,18 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+func NewResourceCatalogWithDocumentAccess(repo interfaces.ResourceRepository, storage interfaces.StorageBackendRepository, db *gorm.DB) interfaces.ResourceCatalog {
+	catalog := NewResourceCatalogWithStorage(repo, storage).(*resourceCatalog)
+	catalog.documentAccess = access.NewDocumentAccessStore(db)
+	return catalog
+}
 
 // NewResourceCatalogWithStorage snapshots the same environment as initRawFileService.
 // A later workspace-default change must not change the destination of global writes.

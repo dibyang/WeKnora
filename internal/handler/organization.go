@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"net/http"
 	"strconv"
 	"strings"
@@ -1371,7 +1372,8 @@ func (h *OrganizationHandler) ListSharedKnowledgeBases(c *gin.Context) {
 	// metadata (share_id, organization_id, etc.) is preserved as-is.
 	rows := make([]map[string]interface{}, 0, len(sharedKBs))
 	for _, info := range sharedKBs {
-		if info.KnowledgeBase != nil && !apiKeyMaySeeKB(ctx, info.KnowledgeBase.ID) {
+		if info.KnowledgeBase != nil && (!apiKeyMaySeeKB(ctx, info.KnowledgeBase.ID) ||
+			!access.DocumentVisible(ctx, info.KnowledgeBase.ID, info.KnowledgeBase.TenantID)) {
 			continue
 		}
 		rows = append(rows, sharedKBRow(info, nil))
@@ -1599,11 +1601,17 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 	}
 
 	directKbIDs := make(map[string]bool)
+	visibleDirect := make([]*types.OrganizationSharedKnowledgeBaseItem, 0, len(directList))
 	for _, item := range directList {
 		if item.KnowledgeBase != nil && item.KnowledgeBase.ID != "" {
+			if !access.DocumentVisible(ctx, item.KnowledgeBase.ID, item.KnowledgeBase.TenantID) {
+				continue
+			}
 			directKbIDs[item.KnowledgeBase.ID] = true
 		}
+		visibleDirect = append(visibleDirect, item)
 	}
+	directList = visibleDirect
 
 	agentList, err := h.agentShareService.ListSharedAgentsInOrganization(ctx, orgID, tenantID, callerTenantRole)
 	if err != nil {
@@ -1672,7 +1680,7 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 			if err != nil || kb == nil {
 				continue
 			}
-			if kb.TenantID != sourceTenantID {
+			if kb.TenantID != sourceTenantID || !access.DocumentVisible(ctx, kb.ID, kb.TenantID) {
 				continue
 			}
 			directKbIDs[kbID] = true

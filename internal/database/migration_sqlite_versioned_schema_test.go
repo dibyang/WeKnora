@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"os"
@@ -504,4 +505,64 @@ func TestSQLiteSessionKindBackfillAndRollback(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&count))
 	require.Equal(t, len(configs), count)
+}
+
+func TestSQLiteDocumentEditorDownloadMigration(t *testing.T) {
+	repoRoot := sqliteRepoRoot(t)
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 54))
+	dbPath := filepath.Join(t.TempDir(), "document-grants.db")
+	options := MigrationOptions{SQLiteDBPath: dbPath}
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", options))
+	db := openSQLiteDB(t, dbPath)
+	_, err := db.Exec(`
+		INSERT INTO knowledge_bases (id, name, tenant_id, embedding_model_id, summary_model_id)
+		VALUES ('library', 'Existing library', 1, '', '');
+		INSERT INTO tenant_members (id, user_id, tenant_id, role) VALUES (41, 'user', 1, 'viewer');
+		INSERT INTO kb_document_groups (id, tenant_id, name, created_by)
+		VALUES ('readers', 1, 'Existing readers', 'operator'),
+		       ('editors', 1, 'Existing editors', 'operator'),
+		       ('downloaders', 1, 'Empty group', 'operator');
+		INSERT INTO kb_document_group_members (group_id, membership_id) VALUES ('editors', 41);
+		INSERT INTO kb_document_policies (knowledge_base_id, state) VALUES ('library', 'restricted');
+		INSERT INTO kb_document_grants (knowledge_base_id, group_id, role)
+		VALUES ('library', 'readers', 'viewer'), ('library', 'editors', 'editor');
+	`)
+	require.NoError(t, err)
+	snapshot := func() []string {
+		t.Helper()
+		queries := []string{
+			"SELECT json_group_array(json_array(id, tenant_id, name, created_by, created_at, updated_at)) FROM (SELECT * FROM kb_document_groups ORDER BY id)",
+			"SELECT json_group_array(json_array(group_id, membership_id)) FROM (SELECT * FROM kb_document_group_members ORDER BY group_id, membership_id)",
+			"SELECT json_group_array(json_array(knowledge_base_id, state, changed_at)) FROM (SELECT * FROM kb_document_policies ORDER BY knowledge_base_id)",
+			"SELECT json_group_array(json_array(knowledge_base_id, group_id, role)) FROM (SELECT * FROM kb_document_grants ORDER BY knowledge_base_id, group_id)",
+		}
+		var state []string
+		for _, query := range queries {
+			var rows string
+			require.NoError(t, db.QueryRow(query).Scan(&rows))
+			state = append(state, rows)
+		}
+		return state
+	}
+	before := snapshot()
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 55))
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", options))
+	version, dirty := sqliteMigrationState(t, db)
+	require.Equal(t, 55, version)
+	require.False(t, dirty)
+	require.Equal(t, before, snapshot())
+	require.True(t, sqliteIndexExists(t, db, "idx_kb_document_grants_group"))
+	_, err = db.Exec("INSERT INTO kb_document_grants VALUES ('library', 'downloaders', 'editor_download')")
+	require.NoError(t, err)
+	down, err := os.ReadFile(filepath.Join(repoRoot, "migrations/sqlite/000055_document_editor_download.down.sql"))
+	require.NoError(t, err)
+	driver, err := sqlite3migrate.WithInstance(db, &sqlite3migrate.Config{})
+	require.NoError(t, err)
+	upgraded := snapshot()
+	require.Error(t, driver.Run(bytes.NewReader(down)))
+	require.Equal(t, upgraded, snapshot())
+	_, err = db.Exec("DELETE FROM kb_document_grants WHERE group_id = 'downloaders'")
+	require.NoError(t, err)
+	require.NoError(t, driver.Run(bytes.NewReader(down)))
+	require.Equal(t, before, snapshot())
 }

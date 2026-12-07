@@ -40,6 +40,13 @@
             <template #icon><t-icon name="history" /></template>
             {{ $t('tenantMember.audit.tabLabel') }}
           </t-button>
+          <t-button v-if="canManage" theme="default" variant="text" size="small" class="members-access-groups-btn"
+            @click="documentGroupSettings = true">
+            <template #icon><t-icon name="secured" /></template>
+            {{ locale.startsWith('zh') ? '权限组' : 'Access groups' }}
+          </t-button>
+          <DocumentAccessSettings v-if="documentGroupSettings && canManage" :key="activeTenantId"
+            :tenant-id="activeTenantId" @close="documentGroupSettings = false" />
           <t-popup v-if="canManage" v-model="invitePopupVisible" trigger="click" placement="bottom-end"
             destroy-on-close overlay-class-name="wk-popover wk-popover--form member-invite-popup-overlay">
             <t-button theme="default" variant="text" size="small" class="members-list-add-btn"
@@ -508,6 +515,7 @@
 </template>
 
 <script setup lang="ts">
+import DocumentAccessSettings from '@/components/DocumentAccessSettings.vue'
 import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -671,6 +679,7 @@ const currentUserId = computed(() => authStore.user?.id ?? '')
 // :id == active tenant (auth middleware enforces membership), so we
 // don't expose a tenant picker here.
 const activeTenantId = computed(() => Number(authStore.currentTenantId ?? 0))
+const documentGroupSettings = ref(false)
 
 const roleOptions = computed(() => [
   { label: t('tenantMember.role.owner'), value: 'owner' },
@@ -1617,6 +1626,7 @@ watch(
 }
 
 .header-audit-btn.t-button,
+.members-access-groups-btn.t-button,
 .members-list-add-btn.t-button {
   .settings-list-action();
 }

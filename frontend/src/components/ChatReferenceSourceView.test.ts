@@ -21,6 +21,7 @@ const target = resolveReferenceSource(refs, { chunkId: 'chunk-1', anchorText: 'æ
 async function fixture(options: {
   details?: Record<string, unknown>; chunk?: Record<string, unknown>; target?: ReferenceSourceTarget
   role?: 'admin' | 'contributor' | 'viewer'; sourceKB?: Record<string, unknown>
+  denyDetails?: boolean; denyChunk?: boolean
 } = {}) {
   const props = reactive({ target: options.target || target, active: true })
   const requests: string[] = [], events: string[] = []
@@ -46,10 +47,12 @@ async function fixture(options: {
     if (name === '@/api/knowledge-base/index') return {
       getKnowledgeDetails: async (id: string) => {
         requests.push(`details:${id}`)
+        if (options.denyDetails) throw { $httpStatus: 404 }
         return { data: { type: 'manual', source: 'manual', file_type: 'manual', file_name: 'Model card.md', file_path: '', ...options.details } }
       },
       getChunkByIdOnly: async (id: string) => {
         requests.push(`chunk:${id}`)
+        if (options.denyChunk) throw { $httpStatus: 404 }
         return { data: { knowledge_id: props.target.knowledgeId, chunk_type: 'text', content_revision: 0, content: id === 'chunk-2' ? 'The second cited paragraph.' : citedMarkdown, source_locators: null, ...options.chunk } }
       },
     }
@@ -165,4 +168,26 @@ test('a server-side preview denial falls back to the parsed citation', async t =
   await flush()
   assert.ok(nodeText(f.root).includes(citedMarkdown))
   assert.deepEqual(f.events, [])
+})
+
+test('a denied document or chunk never falls back to historical citation text', async t => {
+  for (const denied of [{ denyDetails: true }, { denyChunk: true }]) {
+    const f = await fixture({ role: 'viewer', ...denied }); t.after(f.dispose)
+    assert.equal(f.mounts(), 0)
+    assert.ok(nodeText(f.root).includes('mentionBrowser.forbidden'))
+    assert.ok(!nodeText(f.root).includes(citedMarkdown))
+    assert.deepEqual(f.events, [])
+  }
+})
+
+test('preview fallback rechecks text access after revocation', async t => {
+  const options = { denyDetails: false, denyChunk: false }
+  const f = await fixture(options); t.after(f.dispose)
+  assert.ok(f.preview())
+  options.denyDetails = true
+  options.denyChunk = true
+  f.denyPreview()
+  await flush()
+  assert.ok(nodeText(f.root).includes('mentionBrowser.forbidden'))
+  assert.ok(!nodeText(f.root).includes(citedMarkdown))
 })

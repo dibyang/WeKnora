@@ -130,6 +130,26 @@ func TestRewriter_MemoisesRepeatedReferences(t *testing.T) {
 	assert.Contains(t, second, "https://cdn.example.com/"+ref)
 }
 
+func TestRewriterRechecksPublicLinkBeforeReusingIt(t *testing.T) {
+	svc := &stubFileService{}
+	blocked := false
+	resolver := NewFileServiceResolver(nil, svc).WithAuthorization(func(context.Context, string) error {
+		if blocked {
+			return errors.New("anonymous links are disabled")
+		}
+		return nil
+	})
+	rewriter := NewRewriter(resolver, "TEST")
+	ctx := context.Background()
+	ref := "resource://xifDo7NTSL300Lp1goVutw"
+	assert.Equal(t, "https://cdn.example.com/"+ref, rewriter.Ref(ctx, ref))
+	assert.Equal(t, "https://cdn.example.com/"+ref, rewriter.Ref(ctx, ref))
+	assert.Equal(t, 1, svc.calls)
+	blocked = true
+	assert.Equal(t, ref, rewriter.Ref(ctx, ref))
+	assert.Equal(t, 1, svc.calls)
+}
+
 func TestRewriter_DisabledWithoutResolver(t *testing.T) {
 	w := NewRewriter(nil, "TEST")
 	in := "![img](resource://xifDo7NTSL300Lp1goVutw)"

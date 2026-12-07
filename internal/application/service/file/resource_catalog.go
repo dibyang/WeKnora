@@ -204,6 +204,13 @@ func (s *resourceCatalogFileService) GetFileURL(ctx context.Context, filePath st
 	if err != nil {
 		return "", err
 	}
+	if policy, ok := s.catalog.(interface {
+		CheckDocumentFileLink(context.Context, string, string) error
+	}); ok {
+		if err := policy.CheckDocumentFileLink(ctx, filePath, physical); err != nil {
+			return "", err
+		}
+	}
 	if isResource && s.externalURL != "" {
 		token, grantErr := s.catalog.CreateAccessGrant(ctx, filePath, 2*time.Hour)
 		if grantErr != nil {

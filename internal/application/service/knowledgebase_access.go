@@ -54,6 +54,10 @@ func kbWritableIDs(
 		if !writable {
 			writable, _ = permissions.Check(target.KnowledgeBaseID, types.OrgRoleEditor)
 		}
+		role, restricted, err := access.DocumentPermission(ctx, caller, target.KnowledgeBaseID, target.TenantID, access.EditDocument)
+		if err != nil || restricted {
+			writable = err == nil && role.IsValid() && role.HasPermission(types.OrgRoleEditor)
+		}
 		if writable {
 			ids = append(ids, target.KnowledgeBaseID)
 		}

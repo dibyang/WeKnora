@@ -31,6 +31,13 @@ func (s *Service) authorizeOutboundResource(
 	if err != nil {
 		return err
 	}
+	if guard, ok := s.resourceCatalog.(interface {
+		CheckDocumentFileLink(context.Context, string, string) error
+	}); ok {
+		if err := guard.CheckDocumentFileLink(ctx, reference, physical); err != nil {
+			return err
+		}
+	}
 	owner := secutils.ParseTenantIDFromStoragePath(physical)
 	if resource != nil {
 		owner = resource.TenantID
