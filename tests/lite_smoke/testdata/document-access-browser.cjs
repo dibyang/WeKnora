@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 
-const [origin, tenant, edit, read, hidden, editableDocument, hiddenDocument, qaSession, password, firstUse, autoUse, evidencePath] = process.argv.slice(2);
+const [origin, tenant, edit, read, hidden, editableDocument, hiddenDocument, qaSession, password, firstUse, autoUse, evidencePath, scenario] = process.argv.slice(2);
 if (new URL(origin).hostname !== '127.0.0.1') throw Error('Loopback fixture required');
 if (path.basename(evidencePath) !== 'document-link-evidence.json') throw Error('Isolated evidence fixture required');
 
@@ -96,6 +96,21 @@ async function run() {
       await form.locator('.access-options').click();
       await page.locator('.t-select-option').filter({ hasText: 'Project custom editors' }).click();
     };
+    if (scenario === 'immediate') {
+      await page.goto(libraryURL(firstUse));
+      await openAccess();
+      await addEditors();
+      assert.equal((await enable()).state, 'restricted');
+      await form.getByText(/^(按权限组访问|Access follows permission groups)$/).waitFor();
+      await dialog.getByText(/^(访问限制已启用|Access restrictions enabled)$/).waitFor();
+      assert.equal(await dialog.getByRole('button', { name: /撤回启用申请|Withdraw enable request/ }).count(), 0);
+      await back.click();
+      await dialog.waitFor({ state: 'hidden' });
+      await openAccess();
+      await form.getByText(/^(按权限组访问|Access follows permission groups)$/).waitFor();
+      console.log('Immediate browser: a single click activates access and the saved mode persists after reopening');
+      return;
+    }
     await page.goto(libraryURL(edit));
     const groupsEndpoint = `${origin}/api/v1/document-access/groups`;
     await page.route(groupsEndpoint, route => route.fulfill({ status: 500, json: { error: 'Fixture load failure' } }), { times: 1 });

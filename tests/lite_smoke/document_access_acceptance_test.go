@@ -69,6 +69,7 @@ func TestDocumentAccessAcceptance(t *testing.T) {
 		modelReplies = append(modelReplies, wecom.citeRetrievedText)
 	}
 	s3 := accessLabS3(t)
+	immediate := os.Getenv("WEKNORA_DOCUMENT_LOCAL_APP_LINKS_ONLY") == "true"
 	cutover := &accessLabCutoverReply{waiting: make(chan struct{}, 1), resume: make(chan string, 1)}
 	modelReplies = append(modelReplies, cutover.reply)
 	llm := startLoopbackOpenAIServer(t, modelReplies...)
@@ -224,6 +225,78 @@ func TestDocumentAccessAcceptance(t *testing.T) {
 		{{"group_id": editGroup, "role": "editor"}, {"group_id": readGroup, "role": "viewer"}},
 		{{"group_id": editGroup, "role": "viewer"}},
 		{},
+	}
+
+	runBrowser := func(t *testing.T, firstUse, verifiedUse, qaSession, scenario string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		script := filepath.Join(root, "tests", "lite_smoke", "testdata", "document-access-browser.cjs")
+		browser := exec.CommandContext(ctx, "node", script, base, strconv.FormatUint(admin.ActiveTenant.ID, 10), labs[0], labs[1], labs[2], docs[0], docs[2], qaSession, password, firstUse, verifiedUse, evidencePath, scenario)
+		output, err := browser.CombinedOutput()
+		t.Logf("%s", output)
+		require.NoError(t, err)
+	}
+
+	if immediate {
+		t.Run("immediate", func(t *testing.T) {
+			path := "/knowledge-bases/" + labs[0] + "/document-access"
+			if s3 != "" {
+				direct := storageDirectURL(t, s3, admin.ActiveTenant.ID, docs[0])
+				require.Equal(t, http.StatusOK, accessLabURLStatus(t, client, direct))
+				doJSON(t, client, http.MethodPut, base+"/api/v1"+path, admin.Token,
+					map[string]any{"state": "preparing", "grants": defaultGrants[0]}, http.StatusConflict, nil)
+				var current documentAccessResponse[struct {
+					State  string           `json:"state"`
+					Grants []map[string]any `json:"grants"`
+				}]
+				doJSON(t, client, http.MethodGet, base+"/api/v1"+path, admin.Token, nil, http.StatusOK, &current)
+				require.Equal(t, "space", current.Data.State)
+				require.Empty(t, current.Data.Grants)
+				t.Log("An external link issuer leaves policy and grants unchanged")
+				return
+			}
+
+			row := documentAccessCall[struct {
+				FilePath string `json:"file_path"`
+			}](t, client, base, http.MethodGet, "/knowledge/"+docs[0], admin.Token, nil, http.StatusOK)
+			preview := "/api/v1/files/presigned-preview?file_path=" + url.QueryEscape(row.FilePath)
+			var signed struct {
+				URL string `json:"url"`
+			}
+			doJSON(t, client, http.MethodGet, base+preview, admin.Token, nil, http.StatusOK, &signed)
+			require.Equal(t, http.StatusOK, accessLabURLStatus(t, client, signed.URL))
+			legacyFiles := base + "/files?file_path=" + url.QueryEscape(row.FilePath)
+			doJSON(t, client, http.MethodGet, legacyFiles, admin.Token, nil, http.StatusOK, nil)
+			image := accessLabParsedImage(t, client, base, admin.Token, docs[0], row.FilePath)
+			require.NotEmpty(t, image)
+			liveReply := cutover.start(t, client, base, admin.Token, labs[0], chat)
+			require.Equal(t, "restricted", settings(t, 0, "preparing", defaultGrants[0]).State)
+			cutover.resume <- image
+			cutover.check(t, <-liveReply, image)
+			require.Equal(t, http.StatusNotFound, accessLabURLStatus(t, client, signed.URL))
+			doJSON(t, client, http.MethodGet, legacyFiles, admin.Token, nil, http.StatusNotFound, nil)
+			for _, original := range []string{"/download", "/preview"} {
+				endpoint := base + "/api/v1/knowledge/" + docs[0] + original
+				doJSON(t, client, http.MethodGet, endpoint, viewer, nil, http.StatusForbidden, nil)
+				doJSON(t, client, http.MethodGet, endpoint, admin.Token, nil, http.StatusOK, nil)
+			}
+			attachment := base + "/api/v1/knowledge-bases/" + labs[0] + "/files?file_path=" + url.QueryEscape(image)
+			doJSON(t, client, http.MethodGet, attachment, viewer, nil, http.StatusOK, nil)
+			doJSON(t, client, http.MethodGet, attachment, "", nil, http.StatusUnauthorized, nil)
+			require.Equal(t, "restricted", settings(t, 0, "restricted", nil).State)
+			doJSON(t, client, http.MethodGet, attachment, viewer, nil, http.StatusNotFound, nil)
+			require.Equal(t, "space", settings(t, 0, "space", nil).State)
+			_, err := os.Stat(evidencePath)
+			require.ErrorIs(t, err, os.ErrNotExist, "no per-library verification file")
+			t.Log("Enable, update, revoke and restore are immediate; old originals and attachments obey the current policy")
+		})
+		if s3 == "" && os.Getenv("WEKNORA_DOCUMENT_ACCESS_BROWSER_TEST") == "1" {
+			t.Run("immediate-browser", func(t *testing.T) {
+				runBrowser(t, labs[1], "", "", "immediate")
+			})
+		}
+		return
 	}
 
 	var parsedAttachment, legacyDocumentURL string
@@ -597,13 +670,7 @@ func TestDocumentAccessAcceptance(t *testing.T) {
 			content, err := json.Marshal(linkEvidence)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(evidencePath, content, 0644))
-			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-			defer cancel()
-			script := filepath.Join(root, "tests", "lite_smoke", "testdata", "document-access-browser.cjs")
-			browser := exec.CommandContext(ctx, "node", script, base, strconv.FormatUint(admin.ActiveTenant.ID, 10), labs[0], labs[1], labs[2], docs[0], docs[2], qaSessionID, password, browserLibraries[0], browserLibraries[1], evidencePath)
-			output, err := browser.CombinedOutput()
-			t.Logf("%s", output)
-			require.NoError(t, err)
+			runBrowser(t, browserLibraries[0], browserLibraries[1], qaSessionID, "")
 		})
 	}
 	t.Run("rollback", func(t *testing.T) {

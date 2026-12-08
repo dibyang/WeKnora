@@ -85,6 +85,8 @@ func writeDocumentSettings(c *gin.Context, data any, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Resource not found"})
 	case errors.Is(err, access.ErrDocumentAccessModeChanged):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, access.ErrDocumentLinksUnverified):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "DOCUMENT_LINKS_UNVERIFIED"})
 	case errors.Is(err, access.ErrInvalidDocumentAccess):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:

@@ -269,6 +269,9 @@ function saveLibrary(next: Mode) {
       const { data } = await put<{ data: LibrarySettings }>(libraryPath.value, update)
       applyLibrary(data)
     } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && err.code === 'DOCUMENT_LINKS_UNVERIFIED') {
+        throw new Error(label('无法核验此库的旧文件链接，当前权限保持不变。', 'Old file links could not be verified. Current access is unchanged.'))
+      }
       // A dropped response can leave a committed change. Read back the
       // persisted state, leaving an unmatched draft available for retry.
       const result = await get<{ data: LibrarySettings }>(libraryPath.value).catch(() => null)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -250,6 +251,19 @@ func (s *DocumentAccessStore) SaveLibrary(ctx context.Context, id string, input 
 		default:
 			return ErrInvalidDocumentAccess
 		}
+		changedAt := time.Now().UTC().Truncate(time.Microsecond)
+		if input.State == DocumentPolicyPreparing && os.Getenv(documentLocalAppLinksOnlyEnv) == "true" {
+			ready, err := localDocumentCutoverReady(tx, caller.TenantID, id)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				return ErrDocumentLinksUnverified
+			}
+			// The app's file endpoints check the current policy on every
+			// request. Persist the policy and its grants in the same commit.
+			input.State = DocumentPolicyRestricted
+		}
 		seen := make(map[string]bool, len(input.Grants))
 		for _, grant := range input.Grants {
 			if seen[grant.GroupID] || !grant.Role.valid() {
@@ -269,7 +283,7 @@ func (s *DocumentAccessStore) SaveLibrary(ctx context.Context, id string, input 
 				return err
 			}
 		} else if old.State != input.State {
-			updated := DocumentPolicy{KnowledgeBaseID: id, State: input.State, ChangedAt: time.Now().UTC().Truncate(time.Microsecond)}
+			updated := DocumentPolicy{KnowledgeBaseID: id, State: input.State, ChangedAt: changedAt}
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&updated).Error; err != nil {
 				return err
 			}

@@ -22,7 +22,8 @@ func TestDocumentAccessStore(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	require.NoError(t, db.AutoMigrate(
 		&types.TenantMember{}, &types.KnowledgeBase{}, &types.Knowledge{}, &types.AuditLog{},
-		&types.StoredResource{}, &types.ResourceBinding{}, &DocumentGroup{}, &documentGroupMember{}, &DocumentPolicy{}, &DocumentGrant{},
+		&types.StoredResource{}, &types.ResourceBinding{}, &types.StorageBackend{},
+		&DocumentGroup{}, &documentGroupMember{}, &DocumentPolicy{}, &DocumentGrant{},
 	))
 	admin := types.Caller{UserID: "admin", TenantID: 1, Role: types.TenantRoleAdmin}
 	reader := types.Caller{UserID: "member", TenantID: 1, Role: types.TenantRoleViewer}
@@ -57,6 +58,49 @@ func TestDocumentAccessStore(t *testing.T) {
 	require.Equal(t, []string{reader.UserID}, groups[0].Users)
 	_, err = store.Groups(readerCtx)
 	require.ErrorIs(t, err, ErrForbidden)
+
+	t.Run("instant activation is atomic and needs verified local provenance", func(t *testing.T) {
+		t.Setenv(documentLocalAppLinksOnlyEnv, "true")
+		t.Setenv(documentLinkEvidenceFileEnv, "")
+		t.Setenv("STORAGE_TYPE", "local")
+		local := types.StorageBackend{TenantID: 1, Name: "Local", Provider: "local", Source: types.StorageBackendSourceEnv}
+		require.NoError(t, db.Create(&local).Error)
+		for _, id := range []string{"local-ready", "unknown-file", "previous-external-storage"} {
+			kb := types.KnowledgeBase{ID: id, Name: id, TenantID: 1, Type: types.KnowledgeBaseTypeDocument, StorageBackendID: &local.ID}
+			require.NoError(t, db.Create(&kb).Error)
+		}
+		grants := []DocumentGrant{{GroupID: group.ID, Role: DocumentGrantEditor}}
+		enable := DocumentLibraryUpdate{State: DocumentPolicyPreparing, Grants: grants}
+		require.NoError(t, store.SaveLibrary(adminCtx, "local-ready", enable))
+		settings, err := store.LibrarySettings(adminCtx, "local-ready")
+		require.NoError(t, err)
+		require.Equal(t, DocumentPolicyRestricted, settings.State)
+		require.Nil(t, settings.CutoverStartedAt)
+		require.Len(t, settings.Grants, 1)
+
+		require.NoError(t, db.Create(&types.Knowledge{
+			ID: "unbound", TenantID: 1, KnowledgeBaseID: "unknown-file", FilePath: "resource://unbound",
+		}).Error)
+		require.ErrorIs(t, store.SaveLibrary(adminCtx, "unknown-file", enable), ErrDocumentLinksUnverified)
+		settings, err = store.LibrarySettings(adminCtx, "unknown-file")
+		require.NoError(t, err)
+		require.Equal(t, "space", settings.State)
+		require.Empty(t, settings.Grants)
+
+		original := []DocumentGrant{{GroupID: group.ID, Role: DocumentGrantViewer}}
+		require.NoError(t, store.SaveLibrary(adminCtx, "previous-external-storage", DocumentLibraryUpdate{
+			State: "space", Grants: original,
+		}))
+		external := types.StorageBackend{TenantID: 1, Name: "Historical storage", Provider: "s3"}
+		require.NoError(t, db.Create(&external).Error)
+		require.NoError(t, db.Delete(&external).Error)
+		require.ErrorIs(t, store.SaveLibrary(adminCtx, "previous-external-storage", enable), ErrDocumentLinksUnverified)
+		settings, err = store.LibrarySettings(adminCtx, "previous-external-storage")
+		require.NoError(t, err)
+		require.Equal(t, "space", settings.State)
+		require.Len(t, settings.Grants, 1)
+		require.Equal(t, DocumentGrantViewer, settings.Grants[0].Role)
+	})
 
 	evidencePath := filepath.Join(t.TempDir(), "document-links.json")
 	t.Setenv(documentLinkEvidenceFileEnv, evidencePath)
